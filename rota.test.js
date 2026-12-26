@@ -132,7 +132,7 @@ test('giving a turn away puts the original person back in front', () => {
 });
 test('the forecast matches what rolling later gives', () => {
   let s = roll2(make('m1 e1 m2 e2 m3 e3'));
-  const f = r.forecast(s, 4);
+  const f = r.forecast(s, r.slotDate(s, 5));
   for (const w of f) { s = roll2(next(s)); assert.deepEqual(s.plan[1].hosts, w.hosts); }
 });
 test('pairs from before the app are avoided but do not count as turns', () => {
@@ -141,4 +141,87 @@ test('pairs from before the app are avoided but do not count as turns', () => {
   assert.equal(show(roll2(s)), 'm1+m3 m2+m4');
   assert.deepEqual(counts(s), [0, 0, 0, 0]);
   assert.deepEqual(r.load(s).pastPairs, s.pastPairs);
+});
+
+const uniq = (s) => s.plan.every((w) => new Set(w.hosts).size === w.hosts.length);
+const diff = (a, b) => show(a).split(' ').filter((x, i) => x !== show(b).split(' ')[i]).length;
+test('confirming a month matches the forecast and locks it', () => {
+  const s = make('m1 e1 m2 e2 m3 e3 m4 e4');
+  const f = r.forecast(s, '2027-01-31').map((w) => w.hosts);
+  const c = r.confirm(s, '2027-01-31');
+  assert.deepEqual(c.plan.map((w) => w.hosts), f);
+  assert.equal(c.plan.length, 5);
+  assert.ok(c.plan.every((w) => w.locked));
+  const open = r.unconfirm(c, '2027-01-01');
+  assert.equal(open.plan.length, 2);
+  assert.deepEqual(open.plan.map((w) => !!w.locked), [true, false]);
+});
+test('in a confirmed plan, changes touch as few weeks as possible', () => {
+  const c = r.confirm(make('m1 e1 m2 e2 m3 e3 m4 e4 e5 e6 e7 m5 m6'), '2027-01-31');
+  const [a] = c.plan[0].hosts;
+  const away = r.setAway(c, a, '2026-12-31');
+  assert.equal(diff(c, away), 1);
+  assert.ok(uniq(away) && !away.plan[0].hosts.includes(a));
+  assert.equal(diff(c, r.removePerson(c, a)), 1);
+  for (let i = 0; i < c.plan.length; i++) for (const id0 of c.plan[i].hosts) {
+    for (const o of r.postponeOptions(c, i, id0)) {
+      const p = r.postpone(c, i, id0, o.weeks);
+      assert.ok(diff(c, p) <= 2 && uniq(p) && !p.plan[i].hosts.includes(id0));
+      if (o.swapWith) assert.ok(p.plan[i + o.weeks].hosts.includes(id0));
+    }
+    for (const q of r.replacements(c, i, id0)) { const p = r.replace(c, i, id0, q.id); assert.ok(uniq(p) && diff(c, p) <= 2); }
+  }
+});
+test('cancelling a confirmed week moves the rest back, and undoing it restores them', () => {
+  const c = r.confirm(make('e1 e2 e3 e4 e5 e6'), '2027-01-31');
+  const off = r.callOff(c, 1);
+  assert.equal(show(off), 'e1 off e2 e3 e4');
+  assert.equal(show(r.putBack(off, 1)), show(c));
+});
+test('blocked dates are skipped and nobody loses their turn', () => {
+  let s = r.block(make('e1 e2 e3'), '2027-01-14', true);
+  assert.deepEqual(r.forecast(s, '2027-01-21').map((w) => w.status), ['expected', 'expected', 'off', 'expected']);
+  s = r.confirm(s, '2027-01-21');
+  assert.equal(show(s), 'e1 e2 off e3');
+  assert.equal(show(r.roll(r.block(make('e1 e2'), '2026-12-31', true))), 'off e1');
+  const past = r.settle(s, '2027-01-22');
+  assert.deepEqual(r.calendar(past, '2027-01-28').map((w) => w.status), ['done', 'done', 'off', 'done', 'expected']);
+});
+test('hosts chosen by hand months ahead are respected and turns stay even', () => {
+  let s = make('e1 e2 e3 e4 e5');
+  s = r.choose(s, '2027-01-14', [id(s, 'e1')]);
+  assert.equal(r.forecast(s, '2027-01-28').map((w) => r.person(s, w.hosts[0]).name).join(' '), 'e2 e3 e1 e4 e5');
+  for (let w = 0; w < 30; w++) { s = next(roll2(s)); }
+  assert.ok(spread(s) <= 1);
+  assert.throws(() => r.choose(s, '2027-08-05', []));
+});
+test('correcting the past updates the turn counts', () => {
+  let s = next(roll2(make('e1 e2 e3')));
+  s = r.setPast(s, '2026-12-31', [id(s, 'e3')]);
+  assert.deepEqual(counts(s), [0, 0, 1]);
+  s = r.setPast(s, '2026-12-31', []);
+  assert.deepEqual(counts(s), [0, 0, 0]);
+  assert.equal(r.calendar(s, s.start)[0].status, 'off');
+  const missed = r.settle(make('e1 e2'), '2027-01-01');
+  assert.equal(r.calendar(missed, missed.start)[0].status, 'missed');
+});
+test('turns stay even with everything mixed in for four years', () => {
+  let seed = 11; const rnd = (n) => { seed = (seed * 16807) % 2147483647; return seed % n; };
+  let s = make('m1 e1 m2 e2 m3 e3 m4 e4 m5 m6 e5');
+  for (let w = 0; w < 200; w++) {
+    if (w % 4 === 0) s = r.confirm(s, r.slotDate(s, 3));
+    if (rnd(8) === 0) s = r.callOff(s, rnd(s.plan.length));
+    if (rnd(8) === 0) { const i = rnd(s.plan.length); const h = s.plan[i].hosts[0]; const o = h && r.postponeOptions(s, i, h); if (o?.length) s = r.postpone(s, i, h, o[rnd(o.length)].weeks); }
+    if (rnd(10) === 0) s = r.block(s, r.slotDate(s, s.plan.length + 2), true);
+    s = r.load(JSON.parse(JSON.stringify(s)));
+    assert.ok(uniq(s));
+    s = next(s.plan.length ? s : r.roll(s));
+    assert.ok(spread(s) <= 4, String(counts(s)));
+  }
+});
+test('someone set for a date just after their expected turn does not also get the earlier one', () => {
+  let s = make('e1 e2 e3 e4 e5 e6');
+  s = r.choose(s, '2027-02-18', [id(s, 'e6')]); // week 8; the normal turn would be week 6
+  const f = r.forecast(s, '2027-02-18').map((w) => r.person(s, w.hosts[0]).name);
+  assert.equal(f.join(' '), 'e1 e2 e3 e4 e5 e1 e2 e6');
 });

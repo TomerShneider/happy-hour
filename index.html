@@ -37,6 +37,20 @@
     </div>
   </section>
 
+  <section id="tab-calendar" hidden>
+    <h1>Calendar</h1>
+    <select id="who" aria-label="Whose dates to show"></select>
+    <div id="month">
+      <div class="head"><button id="prev" class="step" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="month-name" aria-live="polite"></h2><button id="next" class="step" aria-label="Next month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
+      <div id="grid" class="card"></div>
+    </div>
+    <p id="days-empty" class="help" hidden></p>
+    <ol id="days" class="group"></ol>
+    <p id="days-help" class="help"></p>
+    <div id="month-actions" class="actions"><button id="confirm" class="main"></button><button id="share-month">Share month</button></div>
+    <button id="unconfirm" class="quiet">Reopen this month</button>
+  </section>
+
   <section id="tab-people" hidden>
     <h1>People</h1>
     <form id="add">
@@ -65,14 +79,12 @@
     <p class="help">Everything is stored only on this phone. Save a backup now and then, so you don’t lose it. <span id="last-backup"></span></p>
     <div class="actions"><button id="backup">Save backup</button><button id="restore">Restore</button></div>
     <input type="file" id="file" accept=".json,application/json" hidden>
-    <h2>Past HHs</h2>
-    <p id="no-history" class="help">None yet. Each HH shows up here after its date.</p>
-    <ul id="history" class="group"></ul>
   </section>
 </main>
 
 <nav aria-label="Sections">
   <button data-tab="hh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14l-7 8.5zM12 12.5V20M8 20h8"/></svg>HH</button>
+  <button data-tab="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.500" y="5" width="17" height="15.500" rx="3"/><path d="M3.500 10h17M8 2.800V6.500M16 2.800V6.500"/></svg>Calendar</button>
   <button data-tab="people"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.500-6s6.500 2.400 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2.200.8 3.500 2.800 3.500 5.500"/></svg>People</button>
   <button data-tab="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>More</button>
 </nav>

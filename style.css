@@ -16,7 +16,7 @@
 body { background: var(--bg); color: var(--ink); font: 17px/1.4 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; }
 main { max-width: 480px; margin: auto; padding: calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 100px); }
 h1 { font-size: 30px; font-weight: 700; letter-spacing: -.022em; line-height: 1.2; }
-#tab-people h1, #tab-more h1 { margin-bottom: 16px; }
+#tab-people h1, #tab-calendar h1, #tab-more h1 { margin-bottom: 16px; }
 h2 { font-size: 20px; font-weight: 600; letter-spacing: -.012em; margin: 32px 0 8px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .help { color: var(--soft); font-size: 15px; margin-bottom: 12px; }
@@ -31,7 +31,7 @@ button.quiet { background: none; padding-inline: 4px; }
 ol, ul { list-style: none; padding: 0; }
 .head { display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
 .head h2 { margin-bottom: 0; }
-.head h2 + button { margin-top: 24px; }
+#shuffle { margin-top: 24px; }
 .actions { display: flex; gap: 10px; }
 .actions button { flex: 1; }
 #notice { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px; min-height: 50px; margin-bottom: 12px; font-size: 15px; }
@@ -93,3 +93,33 @@ dialog h2 { margin-top: 0; }
 #dialog-body .field input { background: var(--control); }
 #dialog-body select { width: 100%; }
 #dialog-title:focus { outline: none; }
+#tab-calendar select { width: 100%; }
+#month .head { margin-top: 14px; }
+#month .head h2 { margin: 0; }
+.step { background: none; width: 48px; padding: 0; }
+.step svg { display: block; width: 24px; height: 24px; margin: auto; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+#grid { display: grid; grid-template-columns: repeat(7, 1fr); justify-items: center; row-gap: 2px; padding: 12px 10px; margin: 6px 0 12px; touch-action: pan-y; }
+#grid .dow { font-size: 13px; color: var(--soft); padding-bottom: 4px; }
+.day { display: grid; place-items: center; width: 42px; height: 42px; min-height: 0; padding: 0; border-radius: 50%; background: none; font-size: 16px; font-weight: 400; font-variant-numeric: tabular-nums; border: 2px solid transparent; }
+.day.today { font-weight: 700; color: var(--mark); }
+button.day { font-weight: 700; }
+.day.done, .day.confirmed { background: var(--lead); color: #fff; }
+.day.done { opacity: .65; }
+.day.expected { border-color: var(--soft); }
+.day.off, .day.missed { color: var(--soft); text-decoration: line-through; background: var(--control); }
+.entry { justify-content: flex-start; }
+.entry .date { width: 44px; flex: none; text-align: center; }
+.entry .date b { display: block; font-size: 20px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.entry .date small { font-size: 13px; white-space: nowrap; }
+.entry .text { flex: 1; min-width: 0; }
+.entry .status { font-size: 14px !important; }
+.entry.confirmed .status { color: var(--ink) !important; font-weight: 600 !important; }
+.entry.off .text b, .entry.missed .text b { color: var(--soft); font-weight: 400; }
+#days-help { margin: 10px 4px 0; }
+#month-actions { margin-top: 16px; }
+#unconfirm { display: block; margin: 8px auto 0; font-size: 15px; }
+#dialog-body .big { font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
+#dialog-body input:not([type=radio]):not([type=date]) { width: 100%; }
+#notice { position: sticky; top: calc(env(safe-area-inset-top) + 8px); z-index: 2; box-shadow: 0 4px 16px rgb(0 0 0 / .12); }
+#month + #days-empty { margin-top: 12px; }
+#month[hidden] ~ #days { margin-top: 14px; }

@@ -3,7 +3,10 @@
 // Everyone has a turn count. The next host is whoever has the fewest turns, and
 // among equals whoever has waited longest. Nobody hosts two weeks in a row if someone
 // else can. Mandatory people host in pairs that vary, extra people host alone, and hosting counts as one turn per person either way.
-// `plan` holds rolled weeks from `start` onward. Once a date passes, it moves to `history`.
+// `plan` holds decided weeks from `start` onward. Once a date passes, it moves to `history`.
+// A week is `locked` once its month is confirmed: later changes then touch as few weeks as possible.
+// `dates` holds what is known about single dates: { off, missed, note, hosts }, where `hosts`
+// is a choice made by hand for a week that isn't decided yet.
 const DAY = 864e5;
 export const PLAN_AHEAD = 2;
 
@@ -20,7 +23,7 @@ export const slotDate = (s, i) => toISO(dayNumber(s.start) + i * s.everyWeeks * 
 export function create(today) {
   const n = dayNumber(today);
   const weekday = new Date(n * DAY).getUTCDay();
-  return { version: 2, start: toISO(n + ((4 - weekday + 7) % 7)), everyWeeks: 1, nextId: 1, people: [], plan: [], history: [] };
+  return { version: 2, start: toISO(n + ((4 - weekday + 7) % 7)), everyWeeks: 1, nextId: 1, people: [], plan: [], history: [], dates: {} };
 }
 const copy = (s) => JSON.parse(JSON.stringify(s));
 export const person = (s, id) => s.people.find((p) => p.id === id);
@@ -31,21 +34,44 @@ const topOrder = (s) => Math.max(0, ...s.people.map((p) => p.order));
 // Moves past weeks to history, so plan[0] is the next HH (today still counts).
 export function settle(state, today) {
   const s = copy(state);
+  s.dates ??= {};
   for (const p of s.people) if (p.away && p.away < today) p.away = null;
   while (dayNumber(s.start) < dayNumber(today)) {
-    const slot = s.plan.shift();
-    if (slot && !slot.off && slot.hosts.length) {
+    const chosen = handPicked(s, s.start);
+    const slot = s.plan.shift() ?? (blocked(s, s.start) ? { off: true } : chosen && { hosts: chosen });
+    if (slot?.off) mark(s, s.start, { off: true });
+    else if (slot?.hosts.length) {
       s.history.push({ date: s.start, hosts: slot.hosts.map((id) => ({ id, name: person(s, id).name })) });
       for (const id of slot.hosts) {
         const p = person(s, id);
         p.order = topOrder(s) + 1;
         p.back = null;
       }
-    }
+    } else if (s.people.length) mark(s, s.start, { missed: true });
+    mark(s, s.start, { hosts: undefined });
     s.start = slotDate(s, 1);
   }
+  return takeBlocked(s);
+}
+
+// Updates what is known about a date, and forgets the date once nothing is left.
+function mark(s, date, change) {
+  const next = { ...s.dates[date], ...change };
+  for (const k of Object.keys(next)) if (!next[k]) delete next[k];
+  if (Object.keys(next).length) s.dates[date] = next; else delete s.dates[date];
+}
+const blocked = (s, date) => !!s.dates?.[date]?.off;
+function handPicked(s, date) {
+  const ids = s.dates?.[date]?.hosts;
+  return ids?.length && ids.every((id) => person(s, id) && available(person(s, id), date)) ? ids : null;
+}
+// Blocked dates need no roll, so they take their place in the plan by themselves.
+function takeBlocked(s) {
+  while (s.plan.length < PLAN_AHEAD && blocked(s, slotDate(s, s.plan.length))) s.plan.push({ hosts: [], off: true });
   return s;
 }
+// Weeks one full round takes.
+const roundLength = (s) => Math.ceil(s.people.filter((p) => p.type === 'mandatory').length / 2) + s.people.filter((p) => p.type === 'extra').length;
 
 // The line for week `i`, first in line first. Postponed people lead once they are back.
 export const line = (s, i) => ranked(s, i).map((x) => x.p);
@@ -54,12 +80,16 @@ function ranked(s, i) {
   const date = slotDate(s, i);
   const past = s.history.at(-1);
   const justHosted = i > 0 ? s.plan[i - 1].hosts : past?.date === slotDate(s, -1) ? past.hosts.map((x) => x.id) : [];
+  const nextWeek = s.plan[i + 1]?.byHand ? s.plan[i + 1].hosts : handPicked(s, slotDate(s, i + 1)) ?? [];
+  // A turn already chosen by hand within the coming round counts as theirs for this round.
+  const roundEnd = slotDate(s, i + roundLength(s));
+  const ahead = Object.keys(s.dates ?? {}).filter((d) => d > date && d <= roundEnd).flatMap((d) => handPicked(s, d) ?? []);
   const before = s.plan.slice(0, i).flatMap((w) => (w.off ? [] : w.hosts));
   return s.people
     .filter((p) => available(p, date) || (before.includes(p.id) && !(p.away && date <= p.away)))
     .map((p) => {
       const at = before.lastIndexOf(p.id);
-      return { p, rest: justHosted.includes(p.id), due: !!p.back && at < 0, n: turns(s, p) + before.filter((id) => id === p.id).length, order: at < 0 ? p.order : 1e9 + at };
+      return { p, rest: justHosted.includes(p.id) || nextWeek.includes(p.id), due: !!p.back && at < 0, n: turns(s, p) + [...before, ...ahead].filter((id) => id === p.id).length, order: ahead.includes(p.id) ? 2e9 : at < 0 ? p.order : 1e9 + at };
     })
     .sort((a, b) => a.rest - b.rest || b.due - a.due || a.n - b.n || a.order - b.order);
 }
@@ -83,9 +113,7 @@ function partnerFor(s, i, ready, first) {
   const all = ready.filter((x) => x.p.type === 'mandatory' && x !== first);
   if (!all.length || all[0].due) return all[0];
   const level = all.filter((x) => x.n === all[0].n && x.rest === all[0].rest);
-  const pairs = s.people.filter((p) => p.type === 'mandatory').length / 2;
-  const round = Math.ceil(pairs) + s.people.filter((p) => p.type === 'extra').length;
-  const near = level.slice(0, Math.max(3, Math.ceil(level.length / 2))).filter((x, k) => k === 0 || weeksSince(s, x.p.id, i) >= round * 0.5);
+  const near = level.slice(0, Math.max(3, Math.ceil(level.length / 2))).filter((x, k) => k === 0 || weeksSince(s, x.p.id, i) >= roundLength(s) * 0.5);
   const together = near.map((x) => timesTogether(s, first.p.id, x.p.id, i));
   return near[together.indexOf(Math.min(...together))];
 }
@@ -109,8 +137,13 @@ function pick(s, i, keep) {
 
 // A rolled week, with the line as it stood, so the app can show why these people were picked.
 function makeWeek(s, i, keep) {
-  return { hosts: pick(s, i, keep), kept: keep?.id ?? null, line: ranked(s, i).map((x) => ({ id: x.p.id, n: x.n, due: x.due })) };
+  const date = slotDate(s, i);
+  if (blocked(s, date)) return { hosts: [], off: true };
+  const chosen = !keep && handPicked(s, date);
+  if (chosen) return { hosts: [...chosen], byHand: true, kept: null, line: snapshot(s, i) };
+  return { hosts: pick(s, i, keep), kept: keep?.id ?? null, line: snapshot(s, i) };
 }
+const snapshot = (s, i) => ranked(s, i).map((x) => ({ id: x.p.id, n: x.n, due: x.due }));
 
 // Redoes planned weeks. A later week set by hand stays if its people can still do it.
 function refill(s, from, keep, redo = from) {
@@ -123,20 +156,103 @@ function refill(s, from, keep, redo = from) {
   return s;
 }
 
+// Decides the next undecided week for real.
+function decide(s) {
+  const i = s.plan.length;
+  const week = makeWeek(s, i);
+  if (!week.off && !week.hosts.length) throw new Error(`Nobody is available on ${slotDate(s, i)}.`);
+  s.plan.push(week);
+  mark(s, slotDate(s, i), { hosts: undefined });
+}
 export function roll(state) {
+  const s = takeBlocked(copy(state));
+  if (!s.people.length) throw new Error('Add people first.');
+  if (s.plan.length < PLAN_AHEAD) decide(s);
+  return takeBlocked(s);
+}
+
+// Decides and locks every week up to and including `until`.
+export function confirm(state, until) {
   const s = copy(state);
   if (!s.people.length) throw new Error('Add people first.');
-  if (s.plan.length >= PLAN_AHEAD) return s;
-  const week = makeWeek(s, s.plan.length);
-  if (!week.hosts.length) throw new Error('Nobody is available that week.');
-  s.plan.push(week);
+  while (slotDate(s, s.plan.length) <= until) decide(s);
+  s.plan.forEach((w, i) => { if (slotDate(s, i) <= until) w.locked = true; });
+  return s;
+}
+// Opens every week from `from` on again. The next two stay decided, as if rolled.
+export function unconfirm(state, from) {
+  const s = copy(state);
+  const at = s.plan.findIndex((w, i) => slotDate(s, i) >= from);
+  if (at < 0) return s;
+  s.plan.slice(Math.max(at, PLAN_AHEAD)).forEach((w, k) => { if (w.off) mark(s, slotDate(s, Math.max(at, PLAN_AHEAD) + k), { off: true }); });
+  s.plan.length = Math.min(s.plan.length, Math.max(at, PLAN_AHEAD));
+  s.plan.slice(at).forEach((w) => { w.locked = false; });
+  return s;
+}
+const isLocked = (s, i) => s.plan.slice(i).some((w) => w.locked);
+
+// Fills one empty place in week `i` with whoever comes first after everything already decided.
+function substitute(s, i, type) {
+  const date = slotDate(s, i);
+  const near = [i - 1, i, i + 1].flatMap((k) => s.plan[k]?.hosts ?? []);
+  const free = ranked(s, s.plan.length).filter((x) => x.p.type === type && available(x.p, date) && !near.includes(x.p.id));
+  if (free.length) return free[0].p.id;
+  return s.people.find((p) => p.type === type && available(p, date) && !s.plan[i].hosts.includes(p.id))?.id;
+}
+// Takes someone off locked weeks without moving anybody else's date.
+function vacate(s, id, type, when = () => true) {
+  s.plan.forEach((w, i) => {
+    if (!w.hosts.includes(id) || !when(slotDate(s, i))) return;
+    const other = substitute(s, i, type);
+    w.hosts = w.hosts.flatMap((x) => (x !== id ? [x] : other && other !== id ? [other] : []));
+    w.byHand = false;
+    w.changed = true;
+    if (!w.hosts.length) s.plan[i] = { ...makeWeek(s, i), locked: w.locked };
+  });
+}
+// Puts already decided hosts back into the open weeks from `from` on, in the same order.
+function reseat(s, from, weeks) {
+  for (let i = from; i < s.plan.length; i++) {
+    if (s.plan[i].off) continue;
+    const w = weeks.shift();
+    s.plan[i] = { ...(w ?? makeWeek(s, i)), locked: s.plan[i].locked };
+    for (const id of s.plan[i].hosts) {
+      const p = person(s, id);
+      if (!available(p, slotDate(s, i))) vacate(s, id, p.type, (d) => d === slotDate(s, i));
+    }
+  }
   return s;
 }
 
+// Where someone could move from week `i`. In a confirmed plan that is a swap with one person.
+export function postponeOptions(s, i, id) {
+  const p = person(s, id);
+  return [1, 2, 3].flatMap((weeks) => {
+    const t = i + weeks;
+    const date = slotDate(s, t);
+    if (blocked(s, date) || s.plan[t]?.off || (p.away && date <= p.away)) return [];
+    if (!isLocked(s, i) || t >= s.plan.length) return [{ weeks, date, swapWith: null }];
+    const other = s.plan[t].hosts.find((x) => person(s, x).type === p.type && !s.plan[i].hosts.includes(x) && available(person(s, x), slotDate(s, i)));
+    return other && !s.plan[t].hosts.includes(id) ? [{ weeks, date, swapWith: other }] : [];
+  });
+}
 // Takes one person off week `i` and puts them first in line `weeks` turns later.
 // A partner keeps the week and gets someone new.
 export function postpone(state, i, id, weeks) {
   const s = copy(state);
+  if (isLocked(s, i)) {
+    const option = postponeOptions(s, i, id).find((o) => o.weeks === weeks);
+    if (!option) throw new Error('That date isn’t possible. Pick another.');
+    if (option.swapWith) {
+      const trade = (w, out, into) => { w.hosts = w.hosts.map((x) => (x === out ? into : x)); w.byHand = true; };
+      trade(s.plan[i], id, option.swapWith);
+      trade(s.plan[i + weeks], option.swapWith, id);
+      return s;
+    }
+    person(s, id).back = option.date;
+    vacate(s, id, person(s, id).type, (d) => d === slotDate(s, i));
+    return s;
+  }
   person(s, id).back = slotDate(s, i + weeks);
   const rest = s.plan[i].hosts.filter((x) => x !== id);
   refill(s, i, rest.length ? person(s, rest[0]) : undefined);
@@ -147,21 +263,35 @@ export function postpone(state, i, id, weeks) {
 // Gives one person's place in week `i` to someone of the same service type.
 export function replace(state, i, id, otherId) {
   const s = copy(state);
+  const locked = isLocked(s, i);
+  const later = locked ? s.plan.findIndex((w, k) => k > i && w.hosts.includes(otherId) && !w.hosts.includes(id)) : -1;
   s.plan[i].hosts = s.plan[i].hosts.map((x) => (x === id ? otherId : x));
   s.plan[i].byHand = true;
-  return refill(s, i + 1, undefined, -1);
+  if (!locked) return refill(s, i + 1, undefined, -1);
+  if (later >= 0) {
+    s.plan[later].hosts = s.plan[later].hosts.map((x) => (x === otherId ? id : x));
+    s.plan[later].byHand = true;
+    const p = person(s, id);
+    if (!available(p, slotDate(s, later))) vacate(s, id, p.type, (d) => d === slotDate(s, later));
+  }
+  return s;
 }
-export const replacements = (s, i, id) => line(s, i).filter((p) => p.type === person(s, id).type && !s.plan[i].hosts.includes(p.id));
+export const replacements = (s, i, id) => s.people
+  .filter((p) => p.type === person(s, id).type && !s.plan[i].hosts.includes(p.id) && available(p, slotDate(s, i)));
 
-// `until` is the last day away, or null. Rolled weeks in that time are given to others.
+// `until` is the last day away, or null. Decided weeks in that time are given to others.
 export function setAway(state, id, until) {
   const s = copy(state);
   if (until) dayNumber(until);
-  person(s, id).away = until || null;
+  const p = person(s, id);
+  p.away = until || null;
   const at = s.plan.findIndex((w, i) => w.hosts.includes(id) && until && slotDate(s, i) <= until);
   if (at < 0) return s;
-  const rest = s.plan[at].hosts.filter((x) => x !== id);
-  refill(s, at, rest.length ? person(s, rest[0]) : undefined);
+  if (isLocked(s, at)) vacate(s, id, p.type, (d) => d <= until);
+  else {
+    const rest = s.plan[at].hosts.filter((x) => x !== id);
+    refill(s, at, rest.length ? person(s, rest[0]) : undefined);
+  }
   return dropEmpty(s);
 }
 function dropEmpty(s) {
@@ -169,16 +299,64 @@ function dropEmpty(s) {
   if (empty >= 0) s.plan.length = empty;
   return s;
 }
-// Who would come after the rolled weeks if nothing changes.
-export function forecast(state, count) {
+// What comes after the decided weeks if nothing changes, through `until`.
+export function forecast(state, until) {
   const s = copy(state);
   const from = s.plan.length;
-  while (s.plan.length < from + count) s.plan.push(makeWeek(s, s.plan.length));
-  return s.plan.slice(from).map((w, i) => ({ date: slotDate(s, from + i), hosts: w.hosts }));
+  while (slotDate(s, s.plan.length) <= until) s.plan.push(makeWeek(s, s.plan.length));
+  return s.plan.slice(from).map((w, i) => ({ ...w, date: slotDate(s, from + i), status: w.off ? 'off' : 'expected' }));
+}
+// Every known date in order: past, decided and expected.
+export function calendar(s, until) {
+  const past = s.history.map((h) => ({ date: h.date, status: 'done', hosts: h.hosts.map((x) => x.id), names: h.hosts.map((x) => x.name) }));
+  for (const [date, d] of Object.entries(s.dates)) {
+    if (date < s.start && (d.off || d.missed)) past.push({ date, status: d.off ? 'off' : 'missed', hosts: [], names: [] });
+  }
+  past.sort((a, b) => a.date.localeCompare(b.date));
+  const plan = s.plan.map((w, i) => ({ ...w, date: slotDate(s, i), index: i, status: w.off ? 'off' : 'confirmed' }));
+  return [...past, ...[...plan, ...forecast(s, until)].map((w) => ({ ...w, names: w.hosts.map((id) => person(s, id).name) }))]
+    .map((w) => ({ ...w, note: s.dates[w.date]?.note ?? '' }));
 }
 export function cancelPostpone(state, id) { const s = copy(state); person(s, id).back = null; return s; }
-export function callOff(state, i) { const s = copy(state); s.plan[i] = { hosts: [], off: true }; return refill(s, i + 1, undefined, -1); }
-export function putBack(state, i) { const s = copy(state); s.plan[i] = { hosts: [] }; return refill(s, i); }
+
+export function callOff(state, i) {
+  const s = copy(state);
+  const locked = isLocked(s, i);
+  const weeks = s.plan.slice(i).filter((w) => !w.off);
+  s.plan[i] = { hosts: [], off: true, locked: s.plan[i].locked };
+  return locked ? reseat(s, i + 1, weeks) : refill(s, i + 1, undefined, -1);
+}
+export function putBack(state, i) {
+  const s = copy(state);
+  mark(s, slotDate(s, i), { off: false });
+  const locked = isLocked(s, i);
+  const weeks = s.plan.slice(i + 1).filter((w) => !w.off);
+  s.plan[i] = { hosts: [], locked: s.plan[i].locked };
+  return locked ? reseat(s, i, weeks) : refill(s, i);
+}
+// For weeks that aren't decided yet: block the date, or choose the hosts by hand.
+export function block(state, date, off) { const s = copy(state); mark(s, date, { off, hosts: undefined }); return takeBlocked(s); }
+export function choose(state, date, ids) { const s = copy(state); mark(s, date, { hosts: checkHosts(ids), off: false }); return s; }
+export function setNote(state, date, note) { const s = copy(state); mark(s, date, { note: note.trim() }); return s; }
+function checkHosts(ids) {
+  if (!ids) return undefined;
+  if (!ids.length) throw new Error('Choose at least one person.');
+  if (new Set(ids).size !== ids.length) throw new Error('Choose two different people.');
+  return ids;
+}
+// Corrects who did a past HH. An empty list means there wasn't one.
+export function setPast(state, date, ids) {
+  const s = copy(state);
+  const old = s.history.find((h) => h.date === date);
+  s.history = s.history.filter((h) => h.date !== date);
+  mark(s, date, { off: !ids.length, missed: false });
+  if (!ids.length) return s;
+  checkHosts(ids);
+  s.history.push({ date, hosts: ids.map((id) => ({ id, name: person(s, id)?.name ?? old.hosts.find((x) => x.id === id).name })) });
+  s.history.sort((a, b) => a.date.localeCompare(b.date));
+  if (s.history.at(-1).date === date) for (const id of ids) { const p = person(s, id); if (p) p.order = topOrder(s) + 1; }
+  return s;
+}
 
 function checkName(s, name, id) {
   const n = name.trim();
@@ -198,13 +376,18 @@ export function editPerson(state, id, name, type) {
   const p = person(s, id);
   p.name = checkName(s, name, id);
   if (p.type === type) return s;
+  const old = p.type;
   p.type = type;
+  if (isLocked(s, 0)) { vacate(s, id, old); return dropEmpty(s); }
   const at = s.plan.findIndex((w) => w.hosts.includes(id));
   return at < 0 ? s : refill(s, at);
 }
 export function removePerson(state, id) {
   const s = copy(state);
+  const { type } = person(s, id);
   s.people = s.people.filter((p) => p.id !== id);
+  for (const [date, d] of Object.entries(s.dates)) if (d.hosts?.includes(id)) mark(s, date, { hosts: undefined });
+  if (isLocked(s, 0)) { vacate(s, id, type); return dropEmpty(s); }
   const at = s.plan.findIndex((w) => w.hosts.includes(id));
   if (at < 0) return s;
   const rest = s.plan[at].hosts.filter((x) => x !== id);
@@ -221,7 +404,6 @@ export function shuffle(state, random = Math.random) {
   s.people.forEach((p, i) => { p.order = orders[i]; });
   return s;
 }
-export function undoHistory(state, index) { const s = copy(state); s.history.splice(index, 1); return s; }
 
 // Checks a backup or saved data before it is used.
 export function load(raw) {
@@ -239,5 +421,12 @@ export function load(raw) {
   if (raw.pastPairs && !(Array.isArray(raw.pastPairs) && raw.pastPairs.every(Array.isArray))) bad();
   for (const w of raw.plan) if (!Array.isArray(w.hosts) || !w.hosts.every((id) => ids.has(id))) bad();
   for (const h of raw.history) { dayNumber(h.date); if (!Array.isArray(h.hosts)) bad(); }
-  return copy(raw);
+  const s = copy(raw);
+  s.dates ??= {};
+  for (const [date, d] of Object.entries(s.dates)) {
+    dayNumber(date);
+    if (!d || typeof d !== 'object' || (d.note && typeof d.note !== 'string') || (d.hosts && !Array.isArray(d.hosts))) bad();
+    if (d.hosts && !d.hosts.every((id) => ids.has(id))) delete d.hosts;
+  }
+  return s;
 }

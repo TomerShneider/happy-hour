@@ -4,5 +4,6 @@ Rolls who does HH each week and keeps everyone's number of turns equal. Static s
 
 - Mandatory service hosts in pairs, extra service hosts alone. Either way it counts as one turn per person.
 - Pairs vary, nobody hosts two weeks in a row if someone else can, and away people are skipped until they return.
+- The calendar shows past, confirmed and expected dates. Confirming a month locks it, so later changes touch as few weeks as possible.
 - `rota.js` is the logic, `app.js` the screen. Run the tests with `node --test`.
 - Names are stored only on the phone (localStorage). **Never commit real names or a backup file: this repo is public.**
