@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Happy Hour</title>
 <meta name="description" content="Who is doing HH this week">
-<meta name="theme-color" content="#dcebe3" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f2b24" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f1f4f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1412" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-title" content="Happy Hour">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -19,17 +19,13 @@
   <p id="notice" role="status" hidden><span id="notice-text"></span> <button id="undo" class="quiet" hidden>Undo</button></p>
 
   <section id="tab-hh">
-    <h1 class="sr">Happy Hour</h1>
-    <div id="empty" hidden>
-      <h2>Who’s on the wheel?</h2>
-      <p class="help">Add the people in your office, then roll.</p>
+    <div class="head"><h1>Happy Hour</h1><button id="share" class="quiet">Share</button></div>
+    <div id="empty" class="card" hidden>
+      <h2>Start with your people</h2>
+      <p class="help">Add everyone in the office, then roll to see who’s up.</p>
       <button id="go-people" class="main">Add people</button>
     </div>
-    <div id="hh">
-      <div id="wheel-box"><svg id="wheel" viewBox="-100 -112 200 212" aria-hidden="true"><g id="spin"></g><path d="M-9 -111H9L0 -92Z" fill="var(--ink)"/></svg></div>
-      <div id="slots"></div>
-      <div class="actions"><button id="roll" class="main"></button><button id="share">Share</button></div>
-    </div>
+    <div id="slots"></div>
   </section>
 
   <section id="tab-people" hidden>
@@ -40,40 +36,42 @@
         <label><input type="radio" name="add-type" value="mandatory" checked><span>Mandatory<small>in pairs</small></span></label>
         <label><input type="radio" name="add-type" value="extra"><span>Extra<small>solo</small></span></label>
       </fieldset>
-      <button class="main">Add to the wheel</button>
+      <button class="main">Add person</button>
     </form>
     <div id="people-box">
       <div class="head"><h2>In line</h2><button id="shuffle" class="quiet">Shuffle</button></div>
       <p class="help">Next up is at the top. Tap someone to edit or remove them.</p>
-      <ol id="people"></ol>
+      <ol id="people" class="group"></ol>
     </div>
   </section>
 
   <section id="tab-more" hidden>
     <h1>More</h1>
     <h2>Schedule</h2>
-    <label class="field">Next HH <input type="date" id="start"></label>
+    <div class="group"><label class="field">Next HH <input type="date" id="start"></label>
     <label class="field">Repeats
       <select id="every"><option value="1">Every week</option><option value="2">Every 2 weeks</option><option value="3">Every 3 weeks</option><option value="4">Every 4 weeks</option></select>
-    </label>
+    </label></div>
     <h2>Backup</h2>
     <p class="help">Everything is stored only on this phone. Save a backup now and then, so you don’t lose it.</p>
     <div class="actions"><button id="backup">Save backup</button><button id="restore">Restore</button></div>
     <input type="file" id="file" accept=".json,application/json" hidden>
     <h2>Past HHs</h2>
     <p id="no-history" class="help">None yet. Each HH shows up here after its date.</p>
-    <ul id="history"></ul>
+    <ul id="history" class="group"></ul>
   </section>
 </main>
 
 <nav aria-label="Sections">
-  <button data-tab="hh">HH</button><button data-tab="people">People</button><button data-tab="more">More</button>
+  <button data-tab="hh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14l-7 8.5zM12 12.5V20M8 20h8"/></svg>HH</button>
+  <button data-tab="people"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.500-6s6.500 2.400 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2.200.8 3.500 2.800 3.500 5.500"/></svg>People</button>
+  <button data-tab="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>More</button>
 </nav>
 
 <dialog id="dialog" aria-labelledby="dialog-title">
   <h2 id="dialog-title"></h2>
   <div id="dialog-body"></div>
-  <form method="dialog"><button class="quiet">Cancel</button></form>
+  <form method="dialog"><button class="quiet" id="dialog-close">Cancel</button></form>
 </dialog>
 </body>
 </html>

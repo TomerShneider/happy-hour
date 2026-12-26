@@ -6,8 +6,6 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 let state;
 let before = null; // for Undo
 let tab = 'hh';
-let shownWeek = 0; // the week the wheel points at
-let angle = 0;
 let rolling = false;
 
 function el(tag, text, props = {}) {
@@ -49,37 +47,17 @@ function apply(change, message) {
   } catch (err) { render(); notify(err.message); return false; }
 }
 
-const escape = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-function drawWheel() {
-  const all = state.people;
-  const n = all.length;
-  const on = state.plan[shownWeek]?.hosts ?? [];
-  const pt = (r, a) => `${(r * Math.sin(a)).toFixed(2)} ${(-r * Math.cos(a)).toFixed(2)}`;
-  let svg = '<circle r="98" fill="var(--rind)"/><circle r="89" fill="var(--pith)"/>';
-  all.forEach((p, i) => {
-    const mid = (i * 2 * Math.PI) / n;
-    const half = Math.PI / n;
-    const chosen = on.includes(p.id);
-    const fill = chosen ? 'var(--rind)' : 'var(--pulp)';
-    if (n === 1) svg += `<circle r="80" fill="${fill}"/>`;
-    else {
-      const inner = Math.min(4 / Math.sin(half), 34);
-      const a = half - 0.045;
-      svg += `<path fill="${fill}" stroke="${fill}" stroke-width="4" stroke-linejoin="round" d="M${pt(inner, mid)}L${pt(80, mid - a)}A80 80 0 0 1 ${pt(80, mid + a)}Z"/>`;
-    }
-    const label = [...p.name].length > 9 ? [...p.name].slice(0, 8).join('') + '…' : p.name;
-    if (n <= 30) svg += `<text class="${chosen ? 'on' : ''}" transform="rotate(${(mid * 180) / Math.PI - 90}) translate(56 3.5)" text-anchor="middle">${escape(label)}</text>`;
-  });
-  $('spin').innerHTML = svg;
-}
-// Turns the wheel so the chosen person sits under the pointer.
-function aim(turns = 0) {
-  const id = state.plan[shownWeek]?.hosts[0];
-  const at = state.people.findIndex((p) => p.id === id);
-  const target = at < 0 ? 0 : (-at * 360) / state.people.length;
-  angle = turns ? angle - (angle % 360) - 360 * turns + target : target;
-  $('spin').style.transitionDuration = turns ? '' : '0s';
-  $('spin').style.transform = `rotate(${angle}deg)`;
+// Runs the names past in line order and stops on the pick. The result is already decided.
+function reel(target, text, line) {
+  const passing = [];
+  while (line.length && passing.length < 14) passing.push(...line);
+  const rows = [...passing.slice(0, 14).reverse(), text];
+  const track = el('span', null, { className: 'track' });
+  track.append(...rows.map((r) => el('span', r)));
+  target.replaceChildren(track);
+  target.classList.add('reel');
+  const h = target.clientHeight;
+  return track.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-h * (rows.length - 1)}px)` }], { duration: 1500, easing: 'cubic-bezier(.15,.75,.2,1)', fill: 'forwards' }).finished;
 }
 
 function renderSlots() {
@@ -87,26 +65,84 @@ function renderSlots() {
   for (let i = 0; i < rota.PLAN_AHEAD; i++) {
     const date = rota.slotDate(state, i);
     const slot = state.plan[i];
-    const box = el('div', null, { className: 'slot' });
-    box.append(el('p', `${cap(weekLabel(date))}, ${short(date)}`, { className: 'when' }));
+    const box = el('article', null, { className: i ? 'card' : 'card lead' });
+    const top = el('p', null, { className: 'when' });
+    top.append(el('b', cap(weekLabel(date))), el('span', fmt(date, { weekday: 'long', day: 'numeric', month: 'short' })));
+    box.append(top);
+    const who = el('p', null, { className: 'who' });
     const links = el('div', null, { className: 'links' });
-    if (!slot) box.append(el('p', 'Not rolled yet', { className: 'wait' }));
-    else if (slot.off) {
-      box.append(el('p', 'No HH', { className: 'who' }));
-      links.append(el('button', 'Put it back on', { className: 'quiet', onclick: () => apply((s) => rota.putBack(s, i), () => `HH is back on for ${short(date)}.`) }));
+    if (!slot) {
+      who.textContent = 'Not rolled yet';
+      who.classList.add('wait');
+      box.append(who);
+      if (i === state.plan.length) box.append(el('button', 'Roll', { className: 'main roll', onclick: () => doRoll(i) }));
+    } else if (slot.off) {
+      who.textContent = 'No HH';
+      who.classList.add('wait');
+      box.append(who);
+      links.append(el('button', 'Put it back on', { onclick: () => apply((s) => rota.putBack(s, i), () => `HH is back on for ${short(date)}.`) }));
     } else {
-      box.append(el('p', names(slot.hosts), { className: 'who' }));
-      box.append(el('p', slot.hosts.length > 1 ? 'are doing HH' : 'is doing HH', { className: 'does' }));
-      if (slot.hosts.length === 1 && rota.person(state, slot.hosts[0]).type === 'mandatory') box.append(el('p', 'No partner available, so they’re on their own.', { className: 'help' }));
+      who.textContent = names(slot.hosts);
+      const alone = slot.hosts.length === 1 && rota.person(state, slot.hosts[0]).type === 'mandatory';
+      box.append(who, el('p', alone ? 'is doing HH alone, no partner is available' : slot.hosts.length > 1 ? 'are doing HH' : 'is doing HH', { className: 'does' }));
       links.append(
-        el('button', 'Postpone', { className: 'quiet', onclick: () => openPostpone(i) }),
-        el('button', 'No HH this time', { className: 'quiet', onclick: () => apply((s) => rota.callOff(s, i), () => `No HH on ${short(date)}. ${names(slot.hosts)} moved to the next one.`) }),
+        el('button', 'Postpone', { onclick: () => openPostpone(i) }),
+        el('button', 'No HH this time', { onclick: () => apply((s) => rota.callOff(s, i), () => `No HH on ${short(date)}. ${names(slot.hosts)} moved to the next one.`) }),
       );
+      if (slot.line) links.append(el('button', slot.hosts.length > 1 ? 'Why them?' : `Why ${name(slot.hosts[0])}?`, { onclick: () => openWhy(i) }));
     }
     if (links.children.length) box.append(links);
     slots.push(box);
   }
   $('slots').replaceChildren(...slots);
+}
+
+async function doRoll(i) {
+  if (rolling) return;
+  let next;
+  try { next = rota.roll(rota.settle(state, rota.todayISO())); } catch (err) { notify(err.message); return; }
+  notify('');
+  before = null;
+  state = next;
+  const saved = save();
+  const target = $('slots').children[i]?.querySelector('.who');
+  const slot = state.plan[state.plan.length - 1];
+  if (target && !calm.matches) {
+    rolling = true;
+    document.querySelector('.roll').disabled = true;
+    target.classList.remove('wait');
+    try { await reel(target, names(slot.hosts), slot.line.map((x) => name(x.id))); } finally { rolling = false; }
+  }
+  render();
+  if (!saved) notify('This phone isn’t letting the app save. Changes will be lost when you close it.');
+}
+
+function openWhy(i) {
+  const slot = state.plan[i];
+  const date = rota.slotDate(state, i);
+  const line = slot.line.filter((x) => rota.person(state, x.id));
+  const first = line[0] && rota.person(state, line[0].id);
+  const body = [el('p', 'Fewest turns goes first. If that’s a tie, whoever is further ahead in line. Nothing is random.', { className: 'help' })];
+  if (first && !slot.hosts.includes(first.id)) {
+    body.push(el('p', slot.kept != null && rota.person(state, slot.kept)
+      ? `${name(slot.kept)} already had this week and kept it when their partner dropped out.`
+      : `${first.name} is first in line but has no partner on equal turns yet, so a solo person goes now.`));
+  } else if (slot.hosts.length > 1) body.push(el('p', `${name(slot.hosts[1])} is the next mandatory person in line, so they’re the partner.`));
+  const list = el('ol', null, { className: 'group' });
+  list.append(...line.map((x) => {
+    const p = rota.person(state, x.id);
+    const li = el('li', null, { className: slot.hosts.includes(x.id) ? 'row picked' : 'row' });
+    const past = state.history.filter((h) => h.hosts.some((y) => y.id === x.id)).at(-1);
+    const earlier = state.plan.slice(0, i).some((w) => w.hosts.includes(x.id));
+    const left = el('span');
+    left.append(el('b', p.name), el('small', [p.type === 'mandatory' ? 'Mandatory' : 'Extra', x.due ? 'postponed to this week' : earlier ? 'already up before this' : past ? `last did ${short(past.date)}` : 'hasn’t done one yet'].join(', ')));
+    li.append(left, el('span', x.n === 1 ? '1 turn' : `${x.n} turns`));
+    return li;
+  }));
+  body.push(list);
+  if (line.some((x) => rota.person(state, x.id).base > 0)) body.push(el('p', 'People who joined later started level with the others, so their turns include that head start.', { className: 'help' }));
+  openDialog(`Why ${names(slot.hosts)}, ${short(date)}`, ...body);
+  $('dialog-close').textContent = 'Close';
 }
 
 function render() {
@@ -115,15 +151,8 @@ function render() {
 
   const any = state.people.length > 0;
   $('empty').hidden = any;
-  $('hh').hidden = !any;
-  if (shownWeek >= state.plan.length) shownWeek = 0;
-  drawWheel();
-  aim();
+  $('slots').hidden = !any;
   renderSlots();
-  const full = state.plan.length >= rota.PLAN_AHEAD;
-  $('roll').hidden = full;
-  $('roll').disabled = false;
-  if (!full) $('roll').textContent = `Roll for ${short(rota.slotDate(state, state.plan.length))}`;
   $('share').hidden = !state.plan.some((w) => w.hosts.length);
 
   $('people-box').hidden = !any;
@@ -149,6 +178,7 @@ function render() {
   $('start').min = rota.todayISO();
   $('every').value = state.everyWeeks;
   $('no-history').hidden = state.history.length > 0;
+  $('history').hidden = !state.history.length;
   $('history').replaceChildren(...state.history.map((h, i) => {
     const li = el('li');
     const row = el('div', null, { className: 'row' });
@@ -163,6 +193,7 @@ function render() {
 
 function openDialog(title, ...body) {
   $('dialog-title').textContent = title;
+  $('dialog-close').textContent = 'Cancel';
   $('dialog-body').replaceChildren(...body);
   $('dialog').showModal();
 }
@@ -175,7 +206,6 @@ function openPostpone(i) {
       const to = rota.slotDate(state, i + weeks);
       body.push(el('button', `${cap(weekLabel(to))}, ${short(to)}`, { onclick: () => {
         $('dialog').close();
-        shownWeek = i;
         apply((s) => rota.postpone(s, i, id, weeks), () => `${name(id)} moved to ${short(to)}. ${names(state.plan[i].hosts)} now ${state.plan[i].hosts.length > 1 ? 'have' : 'has'} ${short(rota.slotDate(state, i))}.`);
       } }));
     }
@@ -193,36 +223,10 @@ function openPerson(p) {
     apply((s) => rota.editPerson(s, p.id, input.value, type), () => `Saved ${name(p.id)}.`);
   } })];
   if (p.back && !state.plan.some((w) => w.hosts.includes(p.id))) body.push(el('button', 'Cancel postponement', { onclick: () => { $('dialog').close(); apply((s) => rota.cancelPostpone(s, p.id), () => `${p.name} is back in line.`); } }));
-  body.push(el('button', 'Remove from the wheel', { className: 'bad', onclick: () => { $('dialog').close(); apply((s) => rota.removePerson(s, p.id), () => `Removed ${p.name}.`); } }));
+  body.push(el('button', 'Remove', { className: 'bad', onclick: () => { $('dialog').close(); apply((s) => rota.removePerson(s, p.id), () => `Removed ${p.name}.`); } }));
   openDialog(p.name, ...body);
 }
 
-$('roll').onclick = () => {
-  if (rolling) return;
-  let next;
-  try { next = rota.roll(rota.settle(state, rota.todayISO())); } catch (err) { notify(err.message); return; }
-  notify('');
-  rolling = true;
-  before = null;
-  state = next;
-  shownWeek = state.plan.length - 1;
-  const saved = save();
-  // Spin with nobody highlighted, then reveal.
-  const hosts = state.plan[shownWeek].hosts;
-  $('roll').disabled = true;
-  $('roll').textContent = 'Rolling…';
-  state.plan[shownWeek].hosts = [];
-  drawWheel();
-  state.plan[shownWeek].hosts = hosts;
-  $('spin').getBoundingClientRect();
-  aim(5);
-  scrollTo({ top: 0, behavior: 'smooth' });
-  setTimeout(() => {
-    rolling = false;
-    render();
-    if (!saved) notify('This phone isn’t letting the app save. Changes will be lost when you close it.');
-  }, calm.matches ? 0 : 2300);
-};
 $('undo').onclick = () => { if (before) { state = before; before = null; save(); render(); notify('Undone.'); } };
 $('go-people').onclick = () => show('people');
 function show(t) { if (rolling) return; tab = t; notify(''); render(); scrollTo(0, 0); }

@@ -77,9 +77,14 @@ function pick(s, i, keep) {
   return partner ? [first.p.id, partner.p.id] : [first.p.id];
 }
 
+// A rolled week, with the line as it stood, so the app can show why these people were picked.
+function makeWeek(s, i, keep) {
+  return { hosts: pick(s, i, keep), kept: keep?.id ?? null, line: ranked(s, i).map((x) => ({ id: x.p.id, n: x.n, due: x.due })) };
+}
+
 function refill(s, from, keep) {
   for (let i = from; i < s.plan.length; i++) {
-    if (!s.plan[i].off) s.plan[i].hosts = pick(s, i, i === from ? keep : undefined);
+    if (!s.plan[i].off) s.plan[i] = makeWeek(s, i, i === from ? keep : undefined);
   }
   return s;
 }
@@ -88,9 +93,9 @@ export function roll(state) {
   const s = copy(state);
   if (!s.people.length) throw new Error('Add people first.');
   if (s.plan.length >= PLAN_AHEAD) return s;
-  const hosts = pick(s, s.plan.length);
-  if (!hosts.length) throw new Error('Everyone is postponed that week.');
-  s.plan.push({ hosts });
+  const week = makeWeek(s, s.plan.length);
+  if (!week.hosts.length) throw new Error('Everyone is postponed that week.');
+  s.plan.push(week);
   return s;
 }
 
@@ -102,7 +107,7 @@ export function postpone(state, i, id, weeks) {
   const rest = s.plan[i].hosts.filter((x) => x !== id);
   refill(s, i, rest.length ? person(s, rest[0]) : undefined);
   if (!s.plan[i].hosts.length) throw new Error('Nobody else is available that week. Call it off instead.');
-  while (s.plan.length <= i + weeks && s.plan.length < PLAN_AHEAD) s.plan.push({ hosts: pick(s, s.plan.length) });
+  while (s.plan.length <= i + weeks && s.plan.length < PLAN_AHEAD) s.plan.push(makeWeek(s, s.plan.length));
   return s;
 }
 export function cancelPostpone(state, id) { const s = copy(state); person(s, id).back = null; return s; }
@@ -112,7 +117,7 @@ export function putBack(state, i) { const s = copy(state); s.plan[i] = { hosts: 
 function checkName(s, name, id) {
   const n = name.trim();
   if (!n) throw new Error('Type a name first.');
-  if (s.people.some((p) => p.id !== id && p.name.toLowerCase() === n.toLowerCase())) throw new Error(`${n} is already on the wheel.`);
+  if (s.people.some((p) => p.id !== id && p.name.toLowerCase() === n.toLowerCase())) throw new Error(`${n} is already on the list.`);
   return n;
 }
 // New people start level with whoever has the fewest turns, at the back of that group.

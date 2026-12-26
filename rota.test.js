@@ -86,3 +86,10 @@ test('weeks nobody rolled count for nobody; saved data survives a round trip', (
   assert.deepEqual(r.load(JSON.parse(JSON.stringify(s))), s);
   assert.throws(() => r.load({ version: 2, people: [{}] }));
 });
+test('the same list always gives the same result, and each week records why', () => {
+  const s = make('m1 e1 m2 e2 m3');
+  assert.deepEqual(roll2(s), roll2(s));
+  const w = roll2(s).plan[1];
+  assert.equal(w.line[0].id, w.hosts[0]);
+  assert.deepEqual(w.line.map((x) => x.n), [0, 0, 0, 1, 1]);
+});
