@@ -123,3 +123,12 @@ button.day { font-weight: 700; }
 #notice { position: sticky; top: calc(env(safe-area-inset-top) + 8px); z-index: 2; box-shadow: 0 4px 16px rgb(0 0 0 / .12); }
 #month + #days-empty { margin-top: 12px; }
 #month[hidden] ~ #days { margin-top: 14px; }
+#special { width: 100%; margin-top: 12px; background: var(--card); }
+.occasion { color: var(--mark); font-weight: 600; font-size: 16px; }
+.card .occasion { margin-top: 14px; }
+.card .occasion + .who { margin-top: 2px; }
+.lead .occasion { color: #ffb37d; margin-top: 28px; }
+.day.special { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--mark); border-color: transparent; }
+.stack { display: grid; gap: 8px; }
+#dialog-body > button.quiet { background: none; justify-self: start; width: auto; min-height: 44px; }
+input[type=checkbox] { min-height: 0 !important; width: 26px !important; height: 26px; padding: 0; accent-color: var(--main); }

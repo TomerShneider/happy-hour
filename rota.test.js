@@ -225,3 +225,73 @@ test('someone set for a date just after their expected turn does not also get th
   const f = r.forecast(s, '2027-02-18').map((w) => r.person(s, w.hosts[0]).name);
   assert.equal(f.join(' '), 'e1 e2 e3 e4 e5 e1 e2 e6');
 });
+
+const SP = (kind, counts = true) => ({ kind, label: kind, counts });
+const names2 = (s, until) => r.calendar(s, until).filter((w) => w.date >= s.start).map((w) => w.names.join('+') || 'off').join(' ');
+test('a special HH goes in front, everyone planned moves back, and it counts as the turn', () => {
+  for (const lock of [false, true]) {
+    let s = make('e1 e2 e3 e4 e5');
+    s = lock ? r.confirm(s, '2027-01-14') : roll2(s);
+    const sp = r.addSpecial(s, '2026-12-31', [id(s, 'e4')], SP('birthday'));
+    assert.equal(names2(sp, '2027-02-04'), 'e4 e1 e2 e3 e5 e4', `lock ${lock}`);
+    assert.equal(names2(r.cancelSpecial(sp, '2026-12-31'), '2027-01-28'), names2(s, '2027-01-28'));
+    const extra = r.addSpecial(s, '2026-12-31', [id(s, 'e4')], SP('birthday', false));
+    assert.equal(names2(extra, '2027-02-04'), 'e4 e1 e2 e3 e4 e5');
+    const after = r.settle(extra, '2027-01-01');
+    assert.equal(r.hosted(after, id(s, 'e4')), 0);
+    assert.equal(after.history[0].special.label, 'birthday');
+  }
+});
+test('became extra: hosts alone from the event on', () => {
+  for (const lock of [false, true]) {
+    let s = make('m1 m2 m3 m4 m5 e1');
+    s = lock ? r.confirm(s, '2027-01-14') : roll2(s);
+    s = r.addSpecial(s, '2027-01-07', [id(s, 'm3')], SP('extra'));
+    for (const w of r.calendar(s, '2027-06-30').slice(2)) if (w.hosts.includes(id(s, 'm3'))) assert.equal(w.hosts.length, 1);
+    assert.equal(r.person(s, id(s, 'm3')).type, 'mandatory');
+    s = r.settle(r.load(s), '2027-01-08');
+    assert.equal(r.person(s, id(s, 'm3')).type, 'extra');
+  }
+});
+test('farewell: last HH, then off the list, with the past kept', () => {
+  for (const [lock, date] of [[false, '2027-01-07'], [true, '2027-01-07'], [false, '2027-02-04']]) {
+    let s = make('m1 m2 m3 m4 e1 e2');
+    s = lock ? r.confirm(s, '2027-01-28') : roll2(s);
+    const m4 = id(s, 'm4');
+    s = r.addSpecial(s, date, [m4], SP('farewell'));
+    assert.ok(r.calendar(s, '2027-06-30').every((w) => w.date <= date || !w.hosts.includes(m4)));
+    for (let w = 0; w < 7; w++) s = next(roll2(s));
+    assert.equal(r.person(s, m4), undefined);
+    assert.ok(s.history.some((h) => h.date === date && h.hosts[0].name === 'm4'));
+  }
+});
+test('special HHs months ahead, on cancelled dates, and when the person drops out', () => {
+  let s = roll2(make('m1 m2 m3 m4 e1 e2 e3'));
+  s = r.addSpecial(s, '2027-01-21', [id(s, 'e3'), id(s, 'm4')], SP('birthday'));
+  assert.equal(r.calendar(s, '2027-01-21').at(-1).special.label, 'birthday');
+  const c = r.confirm(s, '2027-01-31');
+  assert.ok(c.plan[3].special);
+  assert.ok(r.unconfirm(c, '2027-01-01').dates['2027-01-21'].special);
+  assert.deepEqual(r.setAway(c, id(s, 'e3'), '2027-01-25').plan[3].hosts, [id(s, 'm4')]);
+  let gone = r.removePerson(r.removePerson(c, id(s, 'e3')), id(s, 'm4'));
+  assert.ok(!gone.plan[3].special && gone.plan[3].hosts.length && uniq(gone));
+  const off = r.callOff(c, 0);
+  assert.ok(r.addSpecial(off, '2026-12-31', [id(s, 'e1')], SP('birthday')).plan[0].special);
+  assert.throws(() => r.addSpecial(r.setAway(s, id(s, 'e1'), '2027-03-01'), '2027-01-07', [id(s, 'e1')], SP('birthday')));
+});
+test('turns stay even over years with random special HHs', () => {
+  let seed = 5; const rnd = (n) => { seed = (seed * 16807) % 2147483647; return seed % n; };
+  let s = make('m1 e1 m2 e2 m3 e3 m4 e4 m5 m6 e5');
+  for (let w = 0; w < 200; w++) {
+    if (w % 5 === 0) s = r.confirm(s, r.slotDate(s, 3));
+    if (rnd(6) === 0) s = r.addSpecial(s, r.slotDate(s, rnd(8)), [s.people[rnd(s.people.length)].id], SP('birthday'));
+    if (rnd(12) === 0) s = r.callOff(roll2(s), rnd(2));
+    if (rnd(20) === 0) s = r.cancelSpecial(s, r.slotDate(s, rnd(3)));
+    s = r.load(JSON.parse(JSON.stringify(s)));
+    assert.ok(uniq(s) && s.plan.every((x) => x.off || x.hosts.length));
+    s = next(roll2(s));
+    assert.ok(spread(s) <= 4, String(counts(s)));
+  }
+  for (let w = 0; w < 25; w++) s = next(roll2(s));
+  assert.ok(spread(s) <= 1, String(counts(s)));
+});

@@ -84,6 +84,10 @@ function renderSlots() {
       who.classList.add('wait');
       box.append(who);
       links.append(el('button', 'Put it back on', { onclick: () => apply((s) => rota.putBack(s, i), () => `HH is back on for ${short(date)}.`) }));
+    } else if (slot.special) {
+      who.textContent = names(slot.hosts);
+      box.append(el('p', slot.special.label, { className: 'occasion' }), who, el('p', slot.hosts.length > 1 ? 'are doing a special HH' : 'is doing a special HH', { className: 'does' }));
+      links.append(el('button', 'Edit', { onclick: () => openSpecial(date) }), el('button', 'Cancel special', { onclick: () => endSpecial(date) }));
     } else {
       who.textContent = names(slot.hosts);
       const alone = slot.hosts.length === 1 && rota.person(state, slot.hosts[0]).type === 'mandatory';
@@ -103,7 +107,10 @@ function renderSlots() {
   $('later').hidden = !later.length;
   $('later-list').replaceChildren(...later.map((w) => {
     const li = el('li', null, { className: 'row' });
-    li.append(el('b', w.names.join(' & ') || 'No HH'), el('span', short(w.date)));
+    const left = el('span');
+    left.append(el('b', w.names.join(' & ') || 'No HH'));
+    if (w.special) left.append(el('small', w.special.label));
+    li.append(left, el('span', short(w.date)));
     return li;
   }));
 }
@@ -124,7 +131,7 @@ async function doRoll(i) {
     rolling = true;
     document.querySelector('.roll').disabled = true;
     target.classList.remove('wait');
-    try { await reel(target, names(slot.hosts), slot.line.map((x) => name(x.id))); } finally { rolling = false; }
+    try { await reel(target, names(slot.hosts), (slot.line ?? []).map((x) => name(x.id))); } finally { rolling = false; }
   }
   render();
   if (!saved) notify('This phone isn’t letting the app save. Changes will be lost when you close it.');
@@ -165,7 +172,7 @@ function render() {
 
   const any = state.people.length > 0;
   $('empty').hidden = any;
-  $('slots').hidden = !any;
+  $('slots').hidden = $('special').hidden = !any;
   renderSlots();
   const saved = lastBackup();
   $('nudge').hidden = state.people.length < 3 || (saved && rota.dayNumber(rota.todayISO()) - rota.dayNumber(saved) < 30);
@@ -184,7 +191,8 @@ function render() {
     const row = el('button', null, { className: 'row', onclick: () => openPerson(p) });
     const left = el('span');
     const status = planned.has(p.id) ? `HH ${short(rota.slotDate(state, planned.get(p.id)))}` : p.away ? `Away until ${short(p.away)}` : p.back && p.back > state.start ? `Postponed to ${short(p.back)}` : '';
-    left.append(el('b', p.name), el('small', [p.type === 'mandatory' ? 'Mandatory' : 'Extra', status].filter(Boolean).join(', ')));
+    const change = p.leaves ? `last HH ${short(p.leaves)}` : p.becomesExtra ? `extra after ${short(p.becomesExtra)}` : '';
+    left.append(el('b', p.name), el('small', [p.type === 'mandatory' ? 'Mandatory' : 'Extra', change || status].filter(Boolean).join(', ')));
     const n = rota.hosted(state, p.id);
     row.append(left, el('span', n === 1 ? '1 time' : `${n} times`));
     li.append(row);
@@ -308,7 +316,7 @@ function renderCalendar() {
     for (let d = 1; d <= +monthEnd(month).slice(8); d++) {
       const iso = `${month}-${String(d).padStart(2, '0')}`;
       const w = byDate.get(iso);
-      const cell = el(w ? 'button' : 'span', d, { className: `day ${w ? w.status : ''} ${iso === today ? 'today' : ''}` });
+      const cell = el(w ? 'button' : 'span', d, { className: `day ${w ? w.status : ''} ${w?.special ? 'special' : ''} ${iso === today ? 'today' : ''}` });
       if (w) { cell.setAttribute('aria-label', `${short(iso)}: ${title(w)}`); cell.onclick = () => openDay(iso); }
       cells.push(cell);
     }
@@ -323,9 +331,9 @@ function renderCalendar() {
     date.append(el('b', fmt(w.date, { day: 'numeric' })), el('small', fmt(w.date, who ? { month: 'short', year: '2-digit' } : { weekday: 'short' })));
     const text = el('span', null, { className: 'text' });
     text.append(el('b', title(w)));
-    const extra = [w === next ? 'Next turn' : '', w.date >= today ? holiday(w.date) : '', w.note].filter(Boolean).join(', ');
+    const extra = [w === next ? 'Next turn' : '', w.date >= today ? holiday(w.date) : '', w.special?.label, w.note].filter(Boolean).join(', ');
     if (extra) text.append(el('small', extra));
-    row.append(date, text, el('span', STATUS[w.status], { className: 'status' }));
+    row.append(date, text, el('span', w.special && w.status === 'expected' ? 'Special' : STATUS[w.status], { className: 'status' }));
     li.append(row);
     return li;
   }));
@@ -363,14 +371,17 @@ function openDay(date) {
   const body = [];
   const tag = !past && holiday(date);
   if (tag) body.push(el('p', `This is ${tag}.`, { className: 'help' }));
-  if (!past || w.names.length) body.push(el('p', `${title(w)}${w.status === 'expected' ? ', expected' : ''}`, { className: 'big' }));
+  if (!past || w.names.length) body.push(el('p', `${title(w)}${w.status === 'expected' && !w.special ? ', expected' : ''}`, { className: 'big' }));
 
+  if (w.special) body.push(el('p', `${w.special.label}${w.special.counts ? '' : ', extra turn'}`, { className: 'occasion' }));
   if (past) {
     const old = state.history.find((h) => h.date === date)?.hosts ?? [];
     const pick = hostPickers(w.hosts, old);
     body.push(el('p', 'Who did it?', { className: 'label' }), ...pick.nodes,
       button('Save', () => apply((s) => { if (!pick.ids().length) throw new Error('Choose who did it, or tap No HH that day.'); return rota.setPast(s, date, pick.ids()); }, () => `Saved ${short(date)}. Turn counts are updated.`), { className: 'main' }));
     if (w.status !== 'off') body.push(button('No HH that day', () => apply((s) => rota.setPast(s, date, []), () => `Saved. Nobody gets a turn for ${short(date)}.`)));
+  } else if (w.special) {
+    body.push(button('Edit special HH', () => openSpecial(date)), button('Cancel special HH', () => endSpecial(date)));
   } else if (w.index != null) {
     const i = w.index;
     if (w.off) body.push(button('Put it back on', () => apply((s) => rota.putBack(s, i), () => `HH is back on for ${short(date)}.`)));
@@ -388,11 +399,72 @@ function openDay(date) {
     if (chosen) body.push(button('Go back to the normal order', () => apply((s) => rota.choose(s, date, null), () => 'Back to the normal order.')));
     body.push(button('No HH that day', () => apply((s) => rota.block(s, date, true), () => `No HH on ${short(date)}. Everyone after it moves back.`)));
   }
+  if (!past && !w.special) body.push(button('Make it a special HH', () => openSpecial(date)));
   const note = el('input', null, { value: w.note, maxLength: 120, placeholder: 'Theme, what to bring…', autocomplete: 'off' });
   note.setAttribute('aria-label', 'Note');
   body.push(el('p', 'Note', { className: 'label' }), note, button('Save note', () => apply((s) => rota.setNote(s, date, note.value), () => 'Note saved.')));
   openDialog(fmt(date, { weekday: 'long', day: 'numeric', month: 'long' }), ...body);
 }
+
+// --- Special HH ---
+const OCCASIONS = [['extra', 'Became extra'], ['farewell', 'Farewell'], ['birthday', 'Birthday'], ['other', 'Something else']];
+function openSpecial(date) {
+  const until = rota.slotDate(state, 26);
+  const upcoming = rota.calendar(state, until).filter((w) => w.date >= state.start);
+  const old = date && upcoming.find((w) => w.date === date && w.special);
+  const label = (text) => el('p', text, { className: 'label' });
+  const select = (name, options, value) => {
+    const s = el('select');
+    s.setAttribute('aria-label', name);
+    s.append(...options.map(([v, t]) => el('option', t, { value: v })));
+    s.value = value;
+    return s;
+  };
+  const people = [...state.people].sort((a, b) => a.name.localeCompare(b.name)).map((p) => [p.id, p.name]);
+
+  const hosts = el('div', null, { className: 'stack' });
+  const addHost = (id = '') => { const s = select('Who', [['', 'Choose someone'], ...people], id); s.onchange = explain; hosts.append(s); };
+  const more = el('button', 'Add another person', { className: 'quiet', onclick: () => { addHost(); more.hidden = hosts.children.length >= 4; } });
+  const ids = () => [...hosts.children].map((s) => +s.value).filter(Boolean);
+
+  const kind = select('Occasion', OCCASIONS, old ? old.special.kind : 'extra');
+  const custom = el('input', null, { value: old?.special.kind === 'other' ? old.special.label : '', maxLength: 40, placeholder: 'What’s the occasion?', autocomplete: 'off' });
+  custom.setAttribute('aria-label', 'Occasion');
+  const when = select('Date', upcoming.map((w) => [w.date, `${short(w.date)}: ${title(w)}`]), date ?? state.start);
+  const counts = el('input', null, { type: 'checkbox', checked: old ? old.special.counts : true });
+  const countRow = el('label', 'Counts as their turn', { className: 'field' });
+  countRow.append(counts);
+  const effect = el('p', null, { className: 'help' });
+  const error = el('p', null, { className: 'bad', hidden: true });
+  error.setAttribute('role', 'alert');
+  function explain() {
+    error.hidden = true;
+    custom.hidden = kind.value !== 'other';
+    const who = ids().length ? names(ids()) : 'They';
+    effect.textContent = kind.value === 'extra' ? `After this HH, ${who === 'They' ? 'they' : who} will host solo as extra.`
+      : kind.value === 'farewell' ? `After this HH, ${who === 'They' ? 'they' : who} will be taken off the list.` : '';
+    effect.hidden = !effect.textContent;
+  }
+  kind.onchange = explain;
+  if (old) old.hosts.forEach((id) => addHost(id)); else addHost();
+  explain();
+
+  const save = el('button', old ? 'Save changes' : 'Set special HH', { className: 'main', onclick: () => {
+    const problem = !ids().length ? 'Choose who it’s for.' : kind.value === 'other' && !custom.value.trim() ? 'Type what the occasion is.' : '';
+    error.textContent = problem;
+    error.hidden = !problem;
+    if (problem) return;
+    const chosen = ids();
+    const to = when.value;
+    const text = kind.value === 'other' ? custom.value : OCCASIONS.find(([k]) => k === kind.value)[1];
+    $('dialog').close();
+    apply((s) => rota.addSpecial(old && to !== old.date ? rota.cancelSpecial(s, old.date) : s, to, chosen, { kind: kind.value, label: text, counts: counts.checked }),
+      () => `${names(chosen)} ${chosen.length > 1 ? 'have' : 'has'} ${short(to)}: ${text.trim()}. The other dates were adjusted.`);
+  } });
+  openDialog(old ? 'Edit special HH' : 'Special HH', label('Who'), hosts, more, label('Occasion'), kind, custom, effect, label('Date'), when, countRow, error, save);
+}
+const endSpecial = (date) => apply((s) => rota.cancelSpecial(s, date), () => `${short(date)} is back to the normal order.`);
+$('special').onclick = () => openSpecial();
 
 $('who').onchange = () => { who = +$('who').value; renderCalendar(); };
 const step = (k) => { if (!$(k < 0 ? 'prev' : 'next').disabled) { month = addMonths(month, k); renderCalendar(); } };
@@ -419,7 +491,7 @@ $('share-month').onclick = () => openDialog(`Share ${monthName(month)}`,
   el('button', 'As an image', { className: 'main', onclick: () => { $('dialog').close(); shareImage(); } }),
   el('button', 'As text', { onclick: () => {
     $('dialog').close();
-    const text = [`HH in ${monthName(month)}`, ...monthList().map((w) => `${short(w.date)}: ${title(w)}${w.status === 'expected' ? ' (expected)' : ''}${w.note ? `, ${w.note}` : ''}`)].join('\n');
+    const text = [`HH in ${monthName(month)}`, ...monthList().map((w) => `${short(w.date)}: ${title(w)}${w.special ? `, ${w.special.label}` : w.status === 'expected' ? ' (expected)' : ''}${w.note ? `, ${w.note}` : ''}`)].join('\n');
     shareOr({ text }, async () => { await navigator.clipboard.writeText(text); notify('Copied. Paste it in your group chat.'); });
   } }));
 // Drawn without waiting, because iPhone only allows sharing right after a tap.
@@ -439,7 +511,7 @@ function shareImage() {
     c.fillStyle = w.names.length ? '#14211c' : '#5a6a63';
     let px = 52; do font(px, 700); while (c.measureText(title(w)).width > W - 330 && --px > 24);
     c.fillText(title(w), 270, y + 70);
-    const sub = [w.status === 'expected' ? 'Expected' : '', w.note].filter(Boolean).join(', ');
+    const sub = [w.special?.label ?? (w.status === 'expected' ? 'Expected' : ''), w.note].filter(Boolean).join(', ');
     c.fillStyle = '#5a6a63'; font(32); if (sub) c.fillText(sub, 270, y + 114, W - 330);
     if (i) { c.fillStyle = '#dfe6e2'; c.fillRect(64, y - 8, W - 128, 2); }
   });
@@ -479,7 +551,7 @@ $('share').onclick = () => {
   const text = state.plan.slice(0, rota.PLAN_AHEAD).map((w, i) => {
     const date = rota.slotDate(state, i);
     if (w.off) return `No HH ${weekLabel(date)} (${short(date)}).`;
-    return `${names(w.hosts)} ${w.hosts.length > 1 ? 'are' : 'is'} doing HH ${weekLabel(date)} (${short(date)}).`;
+    return `${names(w.hosts)} ${w.hosts.length > 1 ? 'are' : 'is'} doing HH ${weekLabel(date)} (${short(date)})${w.special ? `: ${w.special.label}` : ''}.`;
   }).join('\n');
   shareOr({ text }, async () => { await navigator.clipboard.writeText(text); notify('Copied. Paste it in your group chat.'); });
 };
