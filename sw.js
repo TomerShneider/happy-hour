@@ -1,11 +1,11 @@
 // Network first, so a push shows up without a version bump. Cache is the offline fallback.
-const CACHE = 'happy-hour-v1';
-const FILES = ['./', 'style.css', 'app.js', 'rota.js', 'hosts.json', 'manifest.json', 'apple-touch-icon.png'];
+const CACHE = 'happy-hour-v2';
+const FILES = ['./', 'style.css', 'app.js', 'rota.js', 'manifest.json', 'apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (e) => e.waitUntil(caches.delete('happy-hour-v1').then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(load(e.request));

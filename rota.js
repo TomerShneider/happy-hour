@@ -1,95 +1,172 @@
-// Schedule logic. No DOM here, so it runs in Node tests too.
-// Turn i falls on start + i * everyWeeks. `turns` holds one-off changes and is
-// used up first; after it, `hosts` repeats in order.
+// Who does HH. No DOM here, so it runs in Node tests too.
+//
+// Everyone has a turn count. The next host is whoever has the fewest turns, and
+// among equals whoever has waited longest. Mandatory people host in pairs, extra
+// people host alone, and hosting counts as one turn per person either way.
+// `plan` holds rolled weeks from `start` onward. Once a date passes, it moves to `history`.
 const DAY = 864e5;
+export const PLAN_AHEAD = 2;
 
 export function dayNumber(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   const n = m ? Date.UTC(+m[1], m[2] - 1, +m[3]) / DAY : NaN;
-  if (!Number.isFinite(n) || toISO(n) !== iso) throw new Error(`"${iso}" is not a valid date (YYYY-MM-DD).`);
+  if (!Number.isFinite(n) || toISO(n) !== iso) throw new Error(`"${iso}" is not a valid date.`);
   return n;
 }
 export const toISO = (n) => new Date(n * DAY).toISOString().slice(0, 10);
 export const todayISO = (d = new Date()) => toISO(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY);
+export const slotDate = (s, i) => toISO(dayNumber(s.start) + i * s.everyWeeks * 7);
 
-export function normalize(raw) {
-  const hosts = (Array.isArray(raw?.hosts) ? raw.hosts : []).map((h) => String(h).trim()).filter(Boolean);
-  if (!hosts.length) throw new Error('hosts.json needs at least one name in "hosts".');
-  if (new Set(hosts.map((h) => h.toLowerCase())).size !== hosts.length) throw new Error('Each name in "hosts" must be different.');
-  dayNumber(raw.start);
-  const everyWeeks = Number(raw.everyWeeks);
-  if (!Number.isInteger(everyWeeks) || everyWeeks < 1) throw new Error('"everyWeeks" must be a whole number, 1 or more.');
-  const turns = (Array.isArray(raw.turns) ? raw.turns : []).map((t) => (t === null ? null : String(t).trim()));
-  return { title: String(raw.title || 'Happy Hour'), start: raw.start, everyWeeks, hosts, turns };
+export function create(today) {
+  const n = dayNumber(today);
+  const weekday = new Date(n * DAY).getUTCDay();
+  return { version: 2, start: toISO(n + ((4 - weekday + 7) % 7)), everyWeeks: 1, nextId: 1, people: [], plan: [], history: [] };
 }
+const copy = (s) => JSON.parse(JSON.stringify(s));
+export const person = (s, id) => s.people.find((p) => p.id === id);
+export const hosted = (s, id) => s.history.filter((h) => h.hosts.some((x) => x.id === id)).length;
+const turns = (s, p) => p.base + hosted(s, p.id);
+const topOrder = (s) => Math.max(0, ...s.people.map((p) => p.order));
 
-const copy = (c) => ({ ...c, hosts: [...c.hosts], turns: [...c.turns] });
-const rotate = (list, n) => list.map((_, i) => list[(i + n) % list.length]);
-
-// Drops turns already past, so turn 0 is the next one (today still counts).
-export function rebase(config, today) {
-  const c = copy(config);
-  const step = c.everyWeeks * 7;
-  const passed = Math.max(0, Math.ceil((dayNumber(today) - dayNumber(c.start)) / step));
-  c.start = toISO(dayNumber(c.start) + passed * step);
-  const beyond = Math.max(0, passed - c.turns.length);
-  c.turns = c.turns.slice(passed);
-  c.hosts = rotate(c.hosts, beyond % c.hosts.length);
-  return c;
-}
-
-export function schedule(c, count) {
-  return Array.from({ length: count }, (_, i) => ({
-    date: toISO(dayNumber(c.start) + i * c.everyWeeks * 7),
-    host: i < c.turns.length ? c.turns[i] : c.hosts[(i - c.turns.length) % c.hosts.length],
-  }));
-}
-
-// Writes the first `n` turns out explicitly so they can be edited one by one.
-function writeOut(config, n) {
-  const c = copy(config);
-  while (c.turns.length < n) {
-    c.turns.push(c.hosts[0]);
-    c.hosts = rotate(c.hosts, 1);
+// Moves past weeks to history, so plan[0] is the next HH (today still counts).
+export function settle(state, today) {
+  const s = copy(state);
+  while (dayNumber(s.start) < dayNumber(today)) {
+    const slot = s.plan.shift();
+    if (slot && !slot.off && slot.hosts.length) {
+      s.history.push({ date: s.start, hosts: slot.hosts.map((id) => ({ id, name: person(s, id).name })) });
+      for (const id of slot.hosts) {
+        const p = person(s, id);
+        p.order = topOrder(s) + 1;
+        p.back = null;
+      }
+    }
+    s.start = slotDate(s, 1);
   }
-  return c;
+  return s;
 }
 
-export function skip(config, i) { const c = writeOut(config, i + 1); c.turns.splice(i, 1); return c; }
-export function callOff(config, i) { const c = writeOut(config, i); c.turns.splice(i, 0, null); return c; }
-export function putBack(config, i) { const c = copy(config); if (c.turns[i] === null) c.turns.splice(i, 1); return c; }
-export function swap(config, a, b) {
-  const c = writeOut(config, Math.max(a, b) + 1);
-  [c.turns[a], c.turns[b]] = [c.turns[b], c.turns[a]];
-  return c;
+// The line for week `i`, first in line first. Postponed people lead once they are back.
+export const line = (s, i) => ranked(s, i).map((x) => x.p);
+function ranked(s, i) {
+  const date = slotDate(s, i);
+  const before = s.plan.slice(0, i).flatMap((w) => (w.off ? [] : w.hosts));
+  return s.people
+    .filter((p) => !p.back || p.back <= date || before.includes(p.id))
+    .map((p) => {
+      const at = before.lastIndexOf(p.id);
+      return { p, due: !!p.back && at < 0, n: turns(s, p) + before.filter((id) => id === p.id).length, order: at < 0 ? p.order : 1e9 + at };
+    })
+    .sort((a, b) => b.due - a.due || a.n - b.n || a.order - b.order);
 }
 
-const taken = (c, name, except = -1) => c.hosts.some((h, i) => i !== except && h.toLowerCase() === name.toLowerCase());
-export function addHost(config, name) {
+function pick(s, i, keep) {
+  const ready = ranked(s, i);
+  const first = keep ? ready.find((x) => x.p.id === keep.id) : ready[0];
+  if (!first) return [];
+  if (first.p.type === 'extra') return [first.p.id];
+  const partner = ready.find((x) => x.p.type === 'mandatory' && x !== first);
+  if (!keep) {
+    // Finish the round with solo people before a partner has to take an additional turn.
+    const solo = ready.find((x) => x.p.type === 'extra');
+    const others = s.people.some((q) => q.type === 'mandatory' && q.id !== first.p.id);
+    const partnerAhead = partner && !first.due && partner.n > first.n && solo?.n === first.n;
+    // Or every possible partner is postponed: a solo person goes and the pair waits.
+    if (solo && (partnerAhead || (!partner && others))) return [solo.p.id];
+  }
+  return partner ? [first.p.id, partner.p.id] : [first.p.id];
+}
+
+function refill(s, from, keep) {
+  for (let i = from; i < s.plan.length; i++) {
+    if (!s.plan[i].off) s.plan[i].hosts = pick(s, i, i === from ? keep : undefined);
+  }
+  return s;
+}
+
+export function roll(state) {
+  const s = copy(state);
+  if (!s.people.length) throw new Error('Add people first.');
+  if (s.plan.length >= PLAN_AHEAD) return s;
+  const hosts = pick(s, s.plan.length);
+  if (!hosts.length) throw new Error('Everyone is postponed that week.');
+  s.plan.push({ hosts });
+  return s;
+}
+
+// Takes one person off week `i` and puts them first in line `weeks` turns later.
+// A partner keeps the week and gets someone new.
+export function postpone(state, i, id, weeks) {
+  const s = copy(state);
+  person(s, id).back = slotDate(s, i + weeks);
+  const rest = s.plan[i].hosts.filter((x) => x !== id);
+  refill(s, i, rest.length ? person(s, rest[0]) : undefined);
+  if (!s.plan[i].hosts.length) throw new Error('Nobody else is available that week. Call it off instead.');
+  while (s.plan.length <= i + weeks && s.plan.length < PLAN_AHEAD) s.plan.push({ hosts: pick(s, s.plan.length) });
+  return s;
+}
+export function cancelPostpone(state, id) { const s = copy(state); person(s, id).back = null; return s; }
+export function callOff(state, i) { const s = copy(state); s.plan[i] = { hosts: [], off: true }; return refill(s, i + 1); }
+export function putBack(state, i) { const s = copy(state); s.plan[i] = { hosts: [] }; return refill(s, i); }
+
+function checkName(s, name, id) {
   const n = name.trim();
   if (!n) throw new Error('Type a name first.');
-  if (taken(config, n)) throw new Error(`${n} is already in the rotation.`);
-  return { ...copy(config), hosts: [...config.hosts, n] };
+  if (s.people.some((p) => p.id !== id && p.name.toLowerCase() === n.toLowerCase())) throw new Error(`${n} is already on the wheel.`);
+  return n;
 }
-export function renameHost(config, i, name) {
-  const n = name.trim();
-  if (!n) throw new Error('A name can’t be empty.');
-  if (taken(config, n, i)) throw new Error(`${n} is already in the rotation.`);
-  const c = copy(config);
-  const old = c.hosts[i];
-  c.hosts[i] = n;
-  c.turns = c.turns.map((t) => (t === old ? n : t));
-  return c;
+// New people start level with whoever has the fewest turns, at the back of that group.
+export function addPerson(state, name, type) {
+  const s = copy(state);
+  const base = s.people.length ? Math.min(...s.people.map((p) => turns(s, p))) : 0;
+  s.people.push({ id: s.nextId++, name: checkName(s, name), type, base, order: topOrder(s) + 1, back: null });
+  return s;
 }
-export function removeHost(config, i) {
-  if (config.hosts.length < 2) throw new Error('The rotation needs at least one person.');
-  const c = copy(config);
-  const [gone] = c.hosts.splice(i, 1);
-  c.turns = c.turns.filter((t) => t !== gone);
-  return c;
+export function editPerson(state, id, name, type) {
+  const s = copy(state);
+  const p = person(s, id);
+  p.name = checkName(s, name, id);
+  if (p.type === type) return s;
+  p.type = type;
+  const at = s.plan.findIndex((w) => w.hosts.includes(id));
+  return at < 0 ? s : refill(s, at);
 }
-export function moveUp(config, i) {
-  const c = copy(config);
-  if (i > 0) [c.hosts[i - 1], c.hosts[i]] = [c.hosts[i], c.hosts[i - 1]];
-  return c;
+export function removePerson(state, id) {
+  const s = copy(state);
+  s.people = s.people.filter((p) => p.id !== id);
+  const at = s.plan.findIndex((w) => w.hosts.includes(id));
+  if (at < 0) return s;
+  const rest = s.plan[at].hosts.filter((x) => x !== id);
+  refill(s, at, rest.length ? person(s, rest[0]) : undefined);
+  const empty = s.plan.findIndex((w) => !w.off && !w.hosts.length);
+  if (empty >= 0) s.plan.length = empty;
+  return s;
+}
+export function shuffle(state, random = Math.random) {
+  const s = copy(state);
+  const orders = s.people.map((p) => p.order);
+  for (let i = orders.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [orders[i], orders[j]] = [orders[j], orders[i]];
+  }
+  s.people.forEach((p, i) => { p.order = orders[i]; });
+  return s;
+}
+export function undoHistory(state, index) { const s = copy(state); s.history.splice(index, 1); return s; }
+
+// Checks a backup or saved data before it is used.
+export function load(raw) {
+  const bad = () => { throw new Error('That isn’t a Happy Hour backup.'); };
+  if (raw?.version !== 2 || ![raw.people, raw.plan, raw.history].every(Array.isArray)) bad();
+  dayNumber(raw.start);
+  if (!Number.isInteger(raw.everyWeeks) || raw.everyWeeks < 1 || !Number.isInteger(raw.nextId)) bad();
+  const ids = new Set(raw.people.map((p) => p.id));
+  if (ids.size !== raw.people.length) bad();
+  for (const p of raw.people) {
+    if (!Number.isInteger(p.id) || p.id >= raw.nextId || typeof p.name !== 'string' || !['mandatory', 'extra'].includes(p.type) || !Number.isFinite(p.base) || !Number.isFinite(p.order)) bad();
+    if (p.back) dayNumber(p.back);
+  }
+  for (const w of raw.plan) if (!Array.isArray(w.hosts) || !w.hosts.every((id) => ids.has(id))) bad();
+  for (const h of raw.history) { dayNumber(h.date); if (!Array.isArray(h.hosts)) bad(); }
+  return copy(raw);
 }

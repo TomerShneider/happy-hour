@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Happy Hour</title>
-<meta name="description" content="Who is hosting the next happy hour">
+<meta name="description" content="Who is doing HH this week">
 <meta name="theme-color" content="#dcebe3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0f2b24" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-title" content="Happy Hour">
@@ -16,64 +16,64 @@
 </head>
 <body>
 <main>
-  <header>
-    <h1 id="title">Happy Hour</h1>
-    <button id="edit" class="quiet" hidden>Edit</button>
-  </header>
-  <p id="notice" role="status" hidden></p>
+  <p id="notice" role="status" hidden><span id="notice-text"></span> <button id="undo" class="quiet" hidden>Undo</button></p>
 
-  <section id="hero" hidden>
-    <svg id="wheel" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
-    <p id="when"></p>
-    <p id="next"></p>
-    <p id="date"></p>
-    <button id="share" class="main">Share</button>
-  </section>
-
-  <section id="coming" hidden>
-    <h2 id="coming-title">After that</h2>
-    <p id="coming-help" class="help" hidden>Tap a date to swap, skip or call it off.</p>
-    <ol id="list"></ol>
-  </section>
-
-  <section id="editor" hidden>
-    <h2>People</h2>
-    <p class="help">The rotation follows this order. Tap a name to change it.</p>
-    <ul id="people"></ul>
-    <form id="add">
-      <input id="add-name" aria-label="New person’s name" placeholder="Add a person" maxlength="30" autocomplete="off" enterkeyhint="done">
-      <button>Add</button>
-    </form>
-    <h2>Schedule</h2>
-    <label>Next happy hour <input type="date" id="start"></label>
-    <label>Repeats
-      <select id="every">
-        <option value="1">Every week</option><option value="2">Every 2 weeks</option>
-        <option value="3">Every 3 weeks</option><option value="4">Every 4 weeks</option>
-      </select>
-    </label>
-    <div class="actions">
-      <button id="publish" class="main">Publish</button>
-      <button id="discard" class="quiet">Discard changes</button>
+  <section id="tab-hh">
+    <h1 class="sr">Happy Hour</h1>
+    <div id="empty" hidden>
+      <h2>Who’s on the wheel?</h2>
+      <p class="help">Add the people in your office, then roll.</p>
+      <button id="go-people" class="main">Add people</button>
     </div>
+    <div id="hh">
+      <div id="wheel-box"><svg id="wheel" viewBox="-100 -112 200 212" aria-hidden="true"><g id="spin"></g><path d="M-9 -111H9L0 -92Z" fill="var(--ink)"/></svg></div>
+      <div id="slots"></div>
+      <div class="actions"><button id="roll" class="main"></button><button id="share">Share</button></div>
+    </div>
+  </section>
+
+  <section id="tab-people" hidden>
+    <h1>People</h1>
+    <form id="add">
+      <input id="add-name" aria-label="Name" placeholder="Name" maxlength="30" autocomplete="off" enterkeyhint="done">
+      <fieldset class="pick"><legend class="sr">Service</legend>
+        <label><input type="radio" name="add-type" value="mandatory" checked><span>Mandatory<small>in pairs</small></span></label>
+        <label><input type="radio" name="add-type" value="extra"><span>Extra<small>solo</small></span></label>
+      </fieldset>
+      <button class="main">Add to the wheel</button>
+    </form>
+    <div id="people-box">
+      <div class="head"><h2>In line</h2><button id="shuffle" class="quiet">Shuffle</button></div>
+      <p class="help">Next up is at the top. Tap someone to edit or remove them.</p>
+      <ol id="people"></ol>
+    </div>
+  </section>
+
+  <section id="tab-more" hidden>
+    <h1>More</h1>
+    <h2>Schedule</h2>
+    <label class="field">Next HH <input type="date" id="start"></label>
+    <label class="field">Repeats
+      <select id="every"><option value="1">Every week</option><option value="2">Every 2 weeks</option><option value="3">Every 3 weeks</option><option value="4">Every 4 weeks</option></select>
+    </label>
+    <h2>Backup</h2>
+    <p class="help">Everything is stored only on this phone. Save a backup now and then, so you don’t lose it.</p>
+    <div class="actions"><button id="backup">Save backup</button><button id="restore">Restore</button></div>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+    <h2>Past HHs</h2>
+    <p id="no-history" class="help">None yet. Each HH shows up here after its date.</p>
+    <ul id="history"></ul>
   </section>
 </main>
 
-<dialog id="turn" aria-labelledby="turn-title">
-  <h2 id="turn-title"></h2>
-  <div id="turn-body"></div>
-  <form method="dialog"><button class="quiet">Cancel</button></form>
-</dialog>
+<nav aria-label="Sections">
+  <button data-tab="hh">HH</button><button data-tab="people">People</button><button data-tab="more">More</button>
+</nav>
 
-<dialog id="publish-box" aria-labelledby="publish-title">
-  <h2 id="publish-title">Publish for everyone</h2>
-  <ol class="steps">
-    <li><button id="copy">Copy the new rotation</button></li>
-    <li>Open the file on GitHub, select everything in it and paste.<br><a id="github" target="_blank" rel="noopener">Open hosts.json on GitHub</a></li>
-    <li>Tap <b>Commit changes</b>. Everyone sees it within a few minutes.</li>
-  </ol>
-  <details><summary>Copy didn’t work?</summary><textarea id="json" readonly rows="8" aria-label="New hosts.json"></textarea></details>
-  <form method="dialog"><button class="quiet">Close</button></form>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <h2 id="dialog-title"></h2>
+  <div id="dialog-body"></div>
+  <form method="dialog"><button class="quiet">Cancel</button></form>
 </dialog>
 </body>
 </html>

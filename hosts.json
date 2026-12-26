@@ -1,7 +1,0 @@
-{
-  "title": "Happy Hour",
-  "start": "2026-12-31",
-  "everyWeeks": 1,
-  "hosts": ["Host 1", "Host 2", "Host 3", "Host 4"],
-  "turns": []
-}
