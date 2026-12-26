@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Happy Hour</title>
+<meta name="description" content="Who is hosting the next happy hour">
+<meta name="theme-color" content="#dcebe3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f2b24" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Happy Hour">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">Happy Hour</h1>
+    <button id="edit" class="quiet" hidden>Edit</button>
+  </header>
+  <p id="notice" role="status" hidden></p>
+
+  <section id="hero" hidden>
+    <svg id="wheel" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+    <p id="when"></p>
+    <p id="next"></p>
+    <p id="date"></p>
+    <button id="share" class="main">Share</button>
+  </section>
+
+  <section id="coming" hidden>
+    <h2 id="coming-title">After that</h2>
+    <p id="coming-help" class="help" hidden>Tap a date to swap, skip or call it off.</p>
+    <ol id="list"></ol>
+  </section>
+
+  <section id="editor" hidden>
+    <h2>People</h2>
+    <p class="help">The rotation follows this order. Tap a name to change it.</p>
+    <ul id="people"></ul>
+    <form id="add">
+      <input id="add-name" aria-label="New person’s name" placeholder="Add a person" maxlength="30" autocomplete="off" enterkeyhint="done">
+      <button>Add</button>
+    </form>
+    <h2>Schedule</h2>
+    <label>Next happy hour <input type="date" id="start"></label>
+    <label>Repeats
+      <select id="every">
+        <option value="1">Every week</option><option value="2">Every 2 weeks</option>
+        <option value="3">Every 3 weeks</option><option value="4">Every 4 weeks</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button id="publish" class="main">Publish</button>
+      <button id="discard" class="quiet">Discard changes</button>
+    </div>
+  </section>
+</main>
+
+<dialog id="turn" aria-labelledby="turn-title">
+  <h2 id="turn-title"></h2>
+  <div id="turn-body"></div>
+  <form method="dialog"><button class="quiet">Cancel</button></form>
+</dialog>
+
+<dialog id="publish-box" aria-labelledby="publish-title">
+  <h2 id="publish-title">Publish for everyone</h2>
+  <ol class="steps">
+    <li><button id="copy">Copy the new rotation</button></li>
+    <li>Open the file on GitHub, select everything in it and paste.<br><a id="github" target="_blank" rel="noopener">Open hosts.json on GitHub</a></li>
+    <li>Tap <b>Commit changes</b>. Everyone sees it within a few minutes.</li>
+  </ol>
+  <details><summary>Copy didn’t work?</summary><textarea id="json" readonly rows="8" aria-label="New hosts.json"></textarea></details>
+  <form method="dialog"><button class="quiet">Close</button></form>
+</dialog>
+</body>
+</html>
