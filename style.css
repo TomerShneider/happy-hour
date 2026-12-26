@@ -86,3 +86,10 @@ dialog h2 { margin-top: 0; }
 #dialog-body > button { width: 100%; }
 #dialog-body > button:not(.main) { background: var(--card); }
 #dialog-body p { margin: 4px 0; }
+#later-list .row { min-height: 50px; }
+#nudge button { width: 100%; margin-top: 12px; }
+#dialog-body .label { font-weight: 600; font-size: 15px; margin-top: 10px; }
+#dialog-body .field { background: var(--card); border-radius: 12px; }
+#dialog-body .field input { background: var(--control); }
+#dialog-body select { width: 100%; }
+#dialog-title:focus { outline: none; }

@@ -1,8 +1,8 @@
 // Who does HH. No DOM here, so it runs in Node tests too.
 //
 // Everyone has a turn count. The next host is whoever has the fewest turns, and
-// among equals whoever has waited longest. Mandatory people host in pairs, extra
-// people host alone, and hosting counts as one turn per person either way.
+// among equals whoever has waited longest. Nobody hosts two weeks in a row if someone
+// else can. Mandatory people host in pairs that vary, extra people host alone, and hosting counts as one turn per person either way.
 // `plan` holds rolled weeks from `start` onward. Once a date passes, it moves to `history`.
 const DAY = 864e5;
 export const PLAN_AHEAD = 2;
@@ -31,6 +31,7 @@ const topOrder = (s) => Math.max(0, ...s.people.map((p) => p.order));
 // Moves past weeks to history, so plan[0] is the next HH (today still counts).
 export function settle(state, today) {
   const s = copy(state);
+  for (const p of s.people) if (p.away && p.away < today) p.away = null;
   while (dayNumber(s.start) < dayNumber(today)) {
     const slot = s.plan.shift();
     if (slot && !slot.off && slot.hosts.length) {
@@ -48,16 +49,44 @@ export function settle(state, today) {
 
 // The line for week `i`, first in line first. Postponed people lead once they are back.
 export const line = (s, i) => ranked(s, i).map((x) => x.p);
+export const available = (p, date) => (!p.back || p.back <= date) && !(p.away && date <= p.away);
 function ranked(s, i) {
   const date = slotDate(s, i);
+  const past = s.history.at(-1);
+  const justHosted = i > 0 ? s.plan[i - 1].hosts : past?.date === slotDate(s, -1) ? past.hosts.map((x) => x.id) : [];
   const before = s.plan.slice(0, i).flatMap((w) => (w.off ? [] : w.hosts));
   return s.people
-    .filter((p) => !p.back || p.back <= date || before.includes(p.id))
+    .filter((p) => available(p, date) || (before.includes(p.id) && !(p.away && date <= p.away)))
     .map((p) => {
       const at = before.lastIndexOf(p.id);
-      return { p, due: !!p.back && at < 0, n: turns(s, p) + before.filter((id) => id === p.id).length, order: at < 0 ? p.order : 1e9 + at };
+      return { p, rest: justHosted.includes(p.id), due: !!p.back && at < 0, n: turns(s, p) + before.filter((id) => id === p.id).length, order: at < 0 ? p.order : 1e9 + at };
     })
-    .sort((a, b) => b.due - a.due || a.n - b.n || a.order - b.order);
+    .sort((a, b) => a.rest - b.rest || b.due - a.due || a.n - b.n || a.order - b.order);
+}
+
+// How often two people have hosted together, counting planned weeks before `i`.
+function timesTogether(s, a, b, i) {
+  const both = (ids) => ids.includes(a) && ids.includes(b);
+  return s.history.filter((h) => both(h.hosts.map((x) => x.id))).length + s.plan.slice(0, i).filter((w) => both(w.hosts)).length;
+}
+// Weeks between week `i` and the last time this person hosted.
+function weeksSince(s, id, i) {
+  for (let k = i - 1; k >= 0; k--) if (s.plan[k].hosts.includes(id)) return i - k;
+  const past = s.history.filter((h) => h.hosts.some((x) => x.id === id)).at(-1);
+  return past ? (dayNumber(slotDate(s, i)) - dayNumber(past.date)) / (7 * s.everyWeeks) : Infinity;
+}
+// The partner has as few turns as anyone who could be one. Among the next few of
+// those in line who have had a break of at least about half a round, it is whoever
+// this person has hosted with least.
+function partnerFor(s, i, ready, first) {
+  const all = ready.filter((x) => x.p.type === 'mandatory' && x !== first);
+  if (!all.length || all[0].due) return all[0];
+  const level = all.filter((x) => x.n === all[0].n && x.rest === all[0].rest);
+  const pairs = s.people.filter((p) => p.type === 'mandatory').length / 2;
+  const round = Math.ceil(pairs) + s.people.filter((p) => p.type === 'extra').length;
+  const near = level.slice(0, Math.max(3, Math.ceil(level.length / 2))).filter((x, k) => k === 0 || weeksSince(s, x.p.id, i) >= round * 0.5);
+  const together = near.map((x) => timesTogether(s, first.p.id, x.p.id, i));
+  return near[together.indexOf(Math.min(...together))];
 }
 
 function pick(s, i, keep) {
@@ -65,13 +94,13 @@ function pick(s, i, keep) {
   const first = keep ? ready.find((x) => x.p.id === keep.id) : ready[0];
   if (!first) return [];
   if (first.p.type === 'extra') return [first.p.id];
-  const partner = ready.find((x) => x.p.type === 'mandatory' && x !== first);
+  const partner = partnerFor(s, i, ready, first);
   if (!keep) {
     // Finish the round with solo people before a partner has to take an additional turn.
     const solo = ready.find((x) => x.p.type === 'extra');
     const others = s.people.some((q) => q.type === 'mandatory' && q.id !== first.p.id);
     const partnerAhead = partner && !first.due && partner.n > first.n && solo?.n === first.n;
-    // Or every possible partner is postponed: a solo person goes and the pair waits.
+    // Or every possible partner is unavailable: a solo person goes and the pair waits.
     if (solo && (partnerAhead || (!partner && others))) return [solo.p.id];
   }
   return partner ? [first.p.id, partner.p.id] : [first.p.id];
@@ -82,9 +111,13 @@ function makeWeek(s, i, keep) {
   return { hosts: pick(s, i, keep), kept: keep?.id ?? null, line: ranked(s, i).map((x) => ({ id: x.p.id, n: x.n, due: x.due })) };
 }
 
-function refill(s, from, keep) {
+// Redoes planned weeks. A later week set by hand stays if its people can still do it.
+function refill(s, from, keep, redo = from) {
   for (let i = from; i < s.plan.length; i++) {
-    if (!s.plan[i].off) s.plan[i] = makeWeek(s, i, i === from ? keep : undefined);
+    const w = s.plan[i];
+    if (w.off) continue;
+    const fits = w.byHand && i !== redo && w.hosts.every((id) => person(s, id) && available(person(s, id), slotDate(s, i)) && !s.plan[i - 1]?.hosts.includes(id));
+    if (!fits) s.plan[i] = makeWeek(s, i, i === from ? keep : undefined);
   }
   return s;
 }
@@ -94,7 +127,7 @@ export function roll(state) {
   if (!s.people.length) throw new Error('Add people first.');
   if (s.plan.length >= PLAN_AHEAD) return s;
   const week = makeWeek(s, s.plan.length);
-  if (!week.hosts.length) throw new Error('Everyone is postponed that week.');
+  if (!week.hosts.length) throw new Error('Nobody is available that week.');
   s.plan.push(week);
   return s;
 }
@@ -110,8 +143,40 @@ export function postpone(state, i, id, weeks) {
   while (s.plan.length <= i + weeks && s.plan.length < PLAN_AHEAD) s.plan.push(makeWeek(s, s.plan.length));
   return s;
 }
+// Gives one person's place in week `i` to someone of the same service type.
+export function replace(state, i, id, otherId) {
+  const s = copy(state);
+  s.plan[i].hosts = s.plan[i].hosts.map((x) => (x === id ? otherId : x));
+  s.plan[i].byHand = true;
+  return refill(s, i + 1, undefined, -1);
+}
+export const replacements = (s, i, id) => line(s, i).filter((p) => p.type === person(s, id).type && !s.plan[i].hosts.includes(p.id));
+
+// `until` is the last day away, or null. Rolled weeks in that time are given to others.
+export function setAway(state, id, until) {
+  const s = copy(state);
+  if (until) dayNumber(until);
+  person(s, id).away = until || null;
+  const at = s.plan.findIndex((w, i) => w.hosts.includes(id) && until && slotDate(s, i) <= until);
+  if (at < 0) return s;
+  const rest = s.plan[at].hosts.filter((x) => x !== id);
+  refill(s, at, rest.length ? person(s, rest[0]) : undefined);
+  return dropEmpty(s);
+}
+function dropEmpty(s) {
+  const empty = s.plan.findIndex((w) => !w.off && !w.hosts.length);
+  if (empty >= 0) s.plan.length = empty;
+  return s;
+}
+// Who would come after the rolled weeks if nothing changes.
+export function forecast(state, count) {
+  const s = copy(state);
+  const from = s.plan.length;
+  while (s.plan.length < from + count) s.plan.push(makeWeek(s, s.plan.length));
+  return s.plan.slice(from).map((w, i) => ({ date: slotDate(s, from + i), hosts: w.hosts }));
+}
 export function cancelPostpone(state, id) { const s = copy(state); person(s, id).back = null; return s; }
-export function callOff(state, i) { const s = copy(state); s.plan[i] = { hosts: [], off: true }; return refill(s, i + 1); }
+export function callOff(state, i) { const s = copy(state); s.plan[i] = { hosts: [], off: true }; return refill(s, i + 1, undefined, -1); }
 export function putBack(state, i) { const s = copy(state); s.plan[i] = { hosts: [] }; return refill(s, i); }
 
 function checkName(s, name, id) {
@@ -143,9 +208,7 @@ export function removePerson(state, id) {
   if (at < 0) return s;
   const rest = s.plan[at].hosts.filter((x) => x !== id);
   refill(s, at, rest.length ? person(s, rest[0]) : undefined);
-  const empty = s.plan.findIndex((w) => !w.off && !w.hosts.length);
-  if (empty >= 0) s.plan.length = empty;
-  return s;
+  return dropEmpty(s);
 }
 export function shuffle(state, random = Math.random) {
   const s = copy(state);
@@ -170,6 +233,7 @@ export function load(raw) {
   for (const p of raw.people) {
     if (!Number.isInteger(p.id) || p.id >= raw.nextId || typeof p.name !== 'string' || !['mandatory', 'extra'].includes(p.type) || !Number.isFinite(p.base) || !Number.isFinite(p.order)) bad();
     if (p.back) dayNumber(p.back);
+    if (p.away) dayNumber(p.away);
   }
   for (const w of raw.plan) if (!Array.isArray(w.hosts) || !w.hosts.every((id) => ids.has(id))) bad();
   for (const h of raw.history) { dayNumber(h.date); if (!Array.isArray(h.hosts)) bad(); }

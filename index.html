@@ -26,6 +26,15 @@
       <button id="go-people" class="main">Add people</button>
     </div>
     <div id="slots"></div>
+    <div id="later" hidden>
+      <h2>After that</h2>
+      <p class="help">Expected order. It updates if anything changes.</p>
+      <ol id="later-list" class="group"></ol>
+    </div>
+    <div id="nudge" class="card" hidden>
+      <p>Your list is only on this phone. Save a backup so you don’t lose it.</p>
+      <button id="nudge-backup">Save backup</button>
+    </div>
   </section>
 
   <section id="tab-people" hidden>
@@ -53,7 +62,7 @@
       <select id="every"><option value="1">Every week</option><option value="2">Every 2 weeks</option><option value="3">Every 3 weeks</option><option value="4">Every 4 weeks</option></select>
     </label></div>
     <h2>Backup</h2>
-    <p class="help">Everything is stored only on this phone. Save a backup now and then, so you don’t lose it.</p>
+    <p class="help">Everything is stored only on this phone. Save a backup now and then, so you don’t lose it. <span id="last-backup"></span></p>
     <div class="actions"><button id="backup">Save backup</button><button id="restore">Restore</button></div>
     <input type="file" id="file" accept=".json,application/json" hidden>
     <h2>Past HHs</h2>
@@ -69,7 +78,7 @@
 </nav>
 
 <dialog id="dialog" aria-labelledby="dialog-title">
-  <h2 id="dialog-title"></h2>
+  <h2 id="dialog-title" tabindex="-1"></h2>
   <div id="dialog-body"></div>
   <form method="dialog"><button class="quiet" id="dialog-close">Cancel</button></form>
 </dialog>

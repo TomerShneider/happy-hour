@@ -93,3 +93,45 @@ test('the same list always gives the same result, and each week records why', ()
   assert.equal(w.line[0].id, w.hosts[0]);
   assert.deepEqual(w.line.map((x) => x.n), [0, 0, 0, 1, 1]);
 });
+test('pairs vary, and nobody hosts two weeks in a row', () => {
+  for (const spec of ['m1 e1 m2 e2 m3 e3 m4 e4 m5 m6', 'm1 m2 m3 m4 m5 m6 m7 m8 e1 e2', 'm1 m2 m3 m4 m5 m6 m7 e1 e2 e3']) {
+    let s = make(spec);
+    const pairs = new Set();
+    let last = [];
+    for (let w = 0; w < 120; w++) {
+      s = next(roll2(s));
+      const h = s.history.at(-1).hosts.map((x) => x.name).sort();
+      if (h.length > 1) pairs.add(h.join('+'));
+      assert.ok(!h.some((x) => last.includes(x)), `${spec} week ${w}`);
+      last = h;
+    }
+    const m = spec.match(/m/g).length;
+    assert.ok(pairs.size >= m, `${spec}: only ${pairs.size} pairs`);
+  }
+});
+test('away people are left out until they are back, then catch up without back-to-back weeks', () => {
+  let s = roll2(make('e1 e2 e3 e4'));
+  s = r.setAway(s, id(s, 'e1'), '2027-01-31');
+  assert.equal(show(s), 'e2 e3');
+  for (let w = 0; w < 30; w++) {
+    s = next(roll2(s));
+    const h = s.history.at(-1);
+    if (h.date <= '2027-01-31') assert.notEqual(h.hosts[0].name, 'e1');
+    if (w) assert.notEqual(h.hosts[0].name, s.history.at(-2).hosts[0].name);
+  }
+  assert.ok(spread(s) <= 1);
+  const m = roll2(make('m1 m2 m3 e1'));
+  assert.equal(show(r.setAway(m, id(m, 'm1'), '2026-12-31')), 'm2+m3 e1');
+});
+test('giving a turn away puts the original person back in front', () => {
+  const s = roll2(make('e1 e2 e3 e4'));
+  assert.equal(show(r.replace(s, 0, id(s, 'e1'), id(s, 'e3'))), 'e3 e1');
+  assert.equal(show(r.replace(s, 0, id(s, 'e1'), id(s, 'e2'))), 'e2 e1');
+  const later = r.replace(s, 1, id(s, 'e2'), id(s, 'e4'));
+  assert.equal(show(r.replace(later, 0, id(s, 'e1'), id(s, 'e3'))), 'e3 e4');
+});
+test('the forecast matches what rolling later gives', () => {
+  let s = roll2(make('m1 e1 m2 e2 m3 e3'));
+  const f = r.forecast(s, 4);
+  for (const w of f) { s = roll2(next(s)); assert.deepEqual(s.plan[1].hosts, w.hosts); }
+});
