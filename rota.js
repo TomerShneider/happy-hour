@@ -65,9 +65,10 @@ function ranked(s, i) {
 }
 
 // How often two people have hosted together, counting planned weeks before `i`.
+// `pastPairs` holds pairs from before the app. They affect pairing only, never turn counts.
 function timesTogether(s, a, b, i) {
   const both = (ids) => ids.includes(a) && ids.includes(b);
-  return s.history.filter((h) => both(h.hosts.map((x) => x.id))).length + s.plan.slice(0, i).filter((w) => both(w.hosts)).length;
+  return (s.pastPairs ?? []).filter(both).length + s.history.filter((h) => both(h.hosts.map((x) => x.id))).length + s.plan.slice(0, i).filter((w) => both(w.hosts)).length;
 }
 // Weeks between week `i` and the last time this person hosted.
 function weeksSince(s, id, i) {
@@ -235,6 +236,7 @@ export function load(raw) {
     if (p.back) dayNumber(p.back);
     if (p.away) dayNumber(p.away);
   }
+  if (raw.pastPairs && !(Array.isArray(raw.pastPairs) && raw.pastPairs.every(Array.isArray))) bad();
   for (const w of raw.plan) if (!Array.isArray(w.hosts) || !w.hosts.every((id) => ids.has(id))) bad();
   for (const h of raw.history) { dayNumber(h.date); if (!Array.isArray(h.hosts)) bad(); }
   return copy(raw);

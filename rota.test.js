@@ -135,3 +135,10 @@ test('the forecast matches what rolling later gives', () => {
   const f = r.forecast(s, 4);
   for (const w of f) { s = roll2(next(s)); assert.deepEqual(s.plan[1].hosts, w.hosts); }
 });
+test('pairs from before the app are avoided but do not count as turns', () => {
+  const s = make('m1 m2 m3 m4');
+  s.pastPairs = [[id(s, 'm1'), id(s, 'm2')]];
+  assert.equal(show(roll2(s)), 'm1+m3 m2+m4');
+  assert.deepEqual(counts(s), [0, 0, 0, 0]);
+  assert.deepEqual(r.load(s).pastPairs, s.pastPairs);
+});
