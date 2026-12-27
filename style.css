@@ -132,3 +132,6 @@ button.day { font-weight: 700; }
 .stack { display: grid; gap: 8px; }
 #dialog-body > button.quiet { background: none; justify-self: start; width: auto; min-height: 44px; }
 input[type=checkbox] { min-height: 0 !important; width: 26px !important; height: 26px; padding: 0; accent-color: var(--main); }
+.does { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.why { background: none; padding: 0 0 0 16px; margin-block: -10px; font-size: 15px; color: var(--ink); flex: none; }
+.lead .why { color: var(--on-lead); }

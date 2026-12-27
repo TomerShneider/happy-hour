@@ -102,7 +102,10 @@ function renderSlots() {
         el('button', 'Set someone', { onclick: () => openSet(date) }),
         el('button', 'No HH', { onclick: () => apply((s) => rota.callOff(s, i), () => `No HH on ${short(date)}. ${names(slot.hosts)} moved to the next one.`) }),
       );
-      if (slot.line) links.append(el('button', 'Why?', { onclick: () => openWhy(i) }));
+      if (slot.line) {
+        const does = box.querySelector('.does');
+        does.append(el('button', 'Why?', { className: 'why', onclick: () => openWhy(i) }));
+      }
     }
     if (links.children.length) box.append(links);
     slots.push(box);
