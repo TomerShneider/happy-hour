@@ -185,7 +185,7 @@ test('blocked dates are skipped and nobody loses their turn', () => {
   assert.equal(show(s), 'e1 e2 off e3');
   assert.equal(show(r.roll(r.block(make('e1 e2'), '2026-12-31', true))), 'off e1');
   const past = r.settle(s, '2027-01-22');
-  assert.deepEqual(r.calendar(past, '2027-01-28').map((w) => w.status), ['done', 'done', 'off', 'done', 'expected']);
+  assert.deepEqual(r.calendar(past, '2027-01-28').map((w) => w.status), ['check', 'check', 'off', 'check', 'expected']);
 });
 test('hosts chosen by hand months ahead are respected and turns stay even', () => {
   let s = make('e1 e2 e3 e4 e5');
@@ -303,4 +303,24 @@ test('setting someone without an occasion pushes the rest back a week and counts
     s = r.settle(r.load(JSON.parse(JSON.stringify(s))), '2027-01-01');
     assert.equal(r.hosted(s, id(s, 'e2')), 1);
   }
+});
+test('asks about each past HH; yes, someone else and no all keep the line right', () => {
+  const s = r.settle(roll2(make('m1 m2 e1 e2 e3 e4')), '2027-01-01');
+  assert.deepEqual(r.toCheck(s).map((h) => h.date), ['2026-12-31']);
+  const yes = r.confirmPast(s, '2026-12-31');
+  assert.equal(r.toCheck(yes).length, 0);
+  assert.deepEqual(counts(yes), counts(s));
+  // It didn't happen: they get no turn and are next after the week already rolled.
+  const no = r.setPast(s, '2026-12-31', []);
+  assert.equal(r.toCheck(no).length, 0);
+  assert.deepEqual(counts(no), [0, 0, 0, 0, 0, 0]);
+  assert.equal(names2(no, '2027-01-21'), 'e1 m1+m2 e2');
+  // Someone else did it: they get the turn, and the others are next.
+  const other = r.setPast(s, '2026-12-31', [id(s, 'e3')]);
+  assert.equal(names2(other, '2027-01-28'), 'e1 m1+m2 e2 e4');
+  assert.equal(r.hosted(other, id(s, 'e3')), 1);
+  // One of the pair was replaced.
+  const half = r.setPast(s, '2026-12-31', [id(s, 'm1'), id(s, 'e4')]);
+  assert.deepEqual([r.hosted(half, id(s, 'm1')), r.hosted(half, id(s, 'm2'))], [1, 0]);
+  assert.deepEqual(r.toCheck(r.load({ ...s, history: s.history.map(({ check, ...h }) => h) })), []);
 });

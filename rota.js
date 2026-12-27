@@ -45,7 +45,7 @@ export function settle(state, today) {
     const slot = s.plan.shift() ?? (blocked(s, s.start) ? { off: true } : chosen && { hosts: chosen, special: s.dates[s.start].special });
     if (slot?.off) mark(s, s.start, { off: true });
     else if (slot?.hosts.length) {
-      s.history.push({ date: s.start, hosts: slot.hosts.map((id) => ({ id, name: person(s, id).name })), ...(slot.special && { special: slot.special }) });
+      s.history.push({ date: s.start, check: true, hosts: slot.hosts.map((id) => ({ id, name: person(s, id).name, order: person(s, id).order })), ...(slot.special && { special: slot.special }) });
       if (counted(slot)) for (const id of slot.hosts) {
         const p = person(s, id);
         p.order = topOrder(s) + 1;
@@ -333,7 +333,7 @@ export function forecast(state, until) {
 }
 // Every known date in order: past, decided and expected.
 export function calendar(s, until) {
-  const past = s.history.map((h) => ({ date: h.date, status: 'done', special: h.special, hosts: h.hosts.map((x) => x.id), names: h.hosts.map((x) => x.name) }));
+  const past = s.history.map((h) => ({ date: h.date, status: h.check ? 'check' : 'done', special: h.special, hosts: h.hosts.map((x) => x.id), names: h.hosts.map((x) => x.name) }));
   for (const [date, d] of Object.entries(s.dates)) {
     if (date < s.start && (d.off || d.missed)) past.push({ date, status: d.off ? 'off' : 'missed', hosts: [], names: [] });
   }
@@ -444,18 +444,31 @@ function leaveSpecials(s, id, when) {
   });
 }
 
+// Past HHs nobody has confirmed yet, oldest first. Until then they count as done.
+export const toCheck = (s) => s.history.filter((h) => h.check);
+export function confirmPast(state, date) { const s = copy(state); delete s.history.find((h) => h.date === date).check; return s; }
 // Corrects who did a past HH. An empty list means there wasn't one.
 export function setPast(state, date, ids) {
   const s = copy(state);
   const old = s.history.find((h) => h.date === date);
   s.history = s.history.filter((h) => h.date !== date);
   mark(s, date, { off: !ids.length, missed: false });
+  // Whoever didn't do it after all gets their old place in line back.
+  for (const h of old?.hosts ?? []) {
+    const p = person(s, h.id);
+    const later = s.history.some((x) => x.date > date && x.hosts.some((y) => y.id === h.id));
+    if (p && h.order != null && !later && !ids.includes(h.id)) p.order = h.order;
+  }
   if (!ids.length) return s;
   checkHosts(ids);
   const special = old?.special;
-  s.history.push({ date, hosts: ids.map((id) => ({ id, name: person(s, id)?.name ?? old.hosts.find((x) => x.id === id).name })), ...(special && { special }) });
+  s.history.push({ date, hosts: ids.map((id) => {
+    const before = old?.hosts.find((x) => x.id === id);
+    const p = person(s, id);
+    return { id, name: p?.name ?? before.name, order: before ? before.order : p.order };
+  }), ...(special && { special }) });
   s.history.sort((a, b) => a.date.localeCompare(b.date));
-  if (s.history.at(-1).date === date) for (const id of ids) { const p = person(s, id); if (p) p.order = topOrder(s) + 1; }
+  if (s.history.at(-1).date === date) for (const id of ids.filter((x) => !old?.hosts.some((h) => h.id === x))) { const p = person(s, id); if (p) p.order = topOrder(s) + 1; }
   return s;
 }
 

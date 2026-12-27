@@ -1,1 +1,4 @@
 *backup*.json
+*setup*.json
+/[0-9]*.png
+/c.json

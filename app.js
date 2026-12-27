@@ -126,6 +126,23 @@ function renderSlots() {
     return li;
   }));
 }
+// Asks whether the last HH really happened. One at a time, oldest first.
+function renderCheck() {
+  const h = rota.toCheck(state)[0];
+  $('check').hidden = !h;
+  if (!h) return;
+  const who = h.hosts.map((x) => x.name).join(' & ');
+  const actions = el('div', null, { className: 'links' });
+  actions.append(
+    el('button', 'Yes', { className: 'yes', onclick: () => apply((s) => rota.confirmPast(s, h.date), () => `Great. ${who} did HH on ${short(h.date)}.`) }),
+    el('button', 'Someone else', { onclick: () => openDay(h.date) }),
+    el('button', 'No HH', { onclick: () => apply((s) => rota.setPast(s, h.date, []), () => {
+      const left = h.hosts.filter((x) => !rota.person(state, x.id)).map((x) => x.name);
+      return left.length ? `No turn counted. ${left.join(' & ')} already left the list, so add them again if they’re staying.` : `No turn counted. ${who} ${h.hosts.length > 1 ? 'are' : 'is'} next in line after the weeks already rolled.`;
+    }) }),
+  );
+  $('check').replaceChildren(el('p', short(h.date), { className: 'when' }), el('h2', `Did ${who} do HH?`), actions);
+}
 function lastBackup() { try { return localStorage.getItem(BACKUP); } catch { return null; } }
 function backedUp() { try { localStorage.setItem(BACKUP, rota.todayISO()); } catch { /* the reminder just stays */ } }
 
@@ -183,6 +200,7 @@ function render() {
 
   const any = state.people.length > 0;
   $('empty').hidden = any;
+  renderCheck();
   $('slots').hidden = $('special').hidden = !any;
   renderSlots();
   const saved = lastBackup();
@@ -293,7 +311,7 @@ const monthName = (m) => fmt(`${m}-01`, { month: 'long', year: 'numeric' });
 const monthEnd = (m) => { const [y, n] = m.split('-').map(Number); return rota.toISO(Date.UTC(y, n, 0) / 864e5); };
 const addMonths = (m, k) => { const [y, n] = m.split('-').map(Number); return new Date(Date.UTC(y, n - 1 + k, 1)).toISOString().slice(0, 7); };
 const lastMonth = () => addMonths(rota.todayISO().slice(0, 7), 12);
-const STATUS = { done: 'Done', confirmed: 'Confirmed', expected: 'Expected', off: '', missed: '' };
+const STATUS = { done: 'Done', check: 'To check', confirmed: 'Confirmed', expected: 'Expected', off: '', missed: '' };
 const title = (w) => w.names.join(' & ') || (w.status === 'off' ? 'No HH' : w.status === 'missed' ? 'Not recorded' : 'Nobody available');
 
 const hebrew = (() => { try { return new Intl.DateTimeFormat('en-u-ca-hebrew', { month: 'long', day: 'numeric', timeZone: 'UTC' }); } catch { return null; } })();
