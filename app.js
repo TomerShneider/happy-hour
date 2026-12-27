@@ -263,7 +263,7 @@ function openPerson(p) {
   const away = el('input', null, { type: 'date', value: p.away ?? '', min: rota.todayISO() });
   const awayRow = el('label', 'Away until', { className: 'field' });
   awayRow.append(away);
-  const body = [input, pick, awayRow, el('p', 'Set this for vacation or sick leave. They’re skipped through that day and catch up later.', { className: 'help' }), el('button', 'Save', { className: 'main', onclick: () => {
+  const body = [...putNow(p), input, pick, awayRow, el('p', 'Set this for vacation or sick leave. They’re skipped through that day and catch up later.', { className: 'help' }), el('button', 'Save', { className: 'main', onclick: () => {
     const type = pick.querySelector('input:checked').value;
     $('dialog').close();
     const until = away.value || null;
@@ -473,11 +473,25 @@ function openSpecial(date) {
   } });
   openDialog(old ? 'Edit special HH' : 'Special HH', label('Who'), hosts, more, label('Occasion'), kind, custom, effect, label('Date'), when, countRow, error, save);
 }
+const setHosts = (date, ids) => apply((s) => rota.addSpecial(s, date, ids, { kind: 'set', label: '', counts: true }),
+  () => `${names(ids)} ${ids.length > 1 ? 'have' : 'has'} ${short(date)}. The rest moved back a week.`);
+// Buttons that put one person on this week or next, from the People tab.
+function putNow(p) {
+  const buttons = [0, 1].filter((i) => !state.plan[i]?.hosts.includes(p.id)).map((i) => {
+    const date = rota.slotDate(state, i);
+    return el('button', `${cap(weekLabel(date))}, ${short(date)}`, { onclick: () => {
+      $('dialog').close();
+      // Mandatory people usually host in pairs, so offer a partner first.
+      if (rota.typeAt(p, date) === 'mandatory') openSet(date, p.id); else setHosts(date, [p.id]);
+    } });
+  });
+  return buttons.length ? [el('p', 'Put on HH now', { className: 'label' }), ...buttons, el('p', 'Whoever was planned moves back a week.', { className: 'help' }), el('p', 'Details', { className: 'label' })] : [];
+}
 // Puts someone on a date with no occasion. Whoever was planned moves back a week.
-function openSet(date) {
+function openSet(date, first) {
   const now = rota.calendar(state, date).find((w) => w.date === date);
   const set = now.special?.kind === 'set';
-  const pick = hostPickers(set ? now.hosts : []);
+  const pick = hostPickers(first ? [first] : set ? now.hosts : []);
   const error = el('p', null, { className: 'bad', hidden: true });
   error.setAttribute('role', 'alert');
   openDialog(`Set someone for ${short(date)}`,
@@ -489,7 +503,7 @@ function openSet(date) {
       error.hidden = !error.textContent;
       if (!error.hidden) return;
       $('dialog').close();
-      apply((s) => rota.addSpecial(s, date, ids, { kind: 'set', label: '', counts: true }), () => `${names(ids)} ${ids.length > 1 ? 'have' : 'has'} ${short(date)}. The rest moved back a week.`);
+      setHosts(date, ids);
     } }));
 }
 const endSpecial = (date) => apply((s) => rota.cancelSpecial(s, date), () => `${short(date)} is back to the normal order.`);
