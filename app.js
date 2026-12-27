@@ -63,6 +63,24 @@ function reel(target, text, line) {
   return track.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-h * (rows.length - 1)}px)` }], { duration: 1500, easing: 'cubic-bezier(.15,.75,.2,1)', fill: 'forwards' }).finished;
 }
 
+// The one button on a week's card. Opens everything that can be done with that week.
+function changeButton(date, slot, options) {
+  const open = () => {
+    const list = el('div', null, { className: 'group' });
+    list.append(...options.map(([text, hint, run]) => {
+      const b = el('button', null, { className: 'row', onclick: () => { $('dialog').close(); run(); } });
+      const left = el('span');
+      left.append(el('b', text), el('small', hint));
+      b.append(left);
+      return b;
+    }));
+    openDialog(`${names(slot.hosts)}, ${short(date)}`, list);
+  };
+  const button = el('button', 'Change', { onclick: open });
+  button.setAttribute('aria-label', `Change ${short(date)}`);
+  return button;
+}
+
 function renderSlots() {
   const slots = [];
   for (let i = 0; i < rota.PLAN_AHEAD; i++) {
@@ -92,20 +110,20 @@ function renderSlots() {
       const set = slot.special.kind === 'set';
       if (!set) box.append(el('p', slot.special.label, { className: 'occasion' }));
       box.append(who, el('p', `${slot.hosts.length > 1 ? 'are' : 'is'} doing ${set ? 'HH, set by you' : 'a special HH'}`, { className: 'does' }));
-      links.append(el('button', 'Edit', { onclick: () => (set ? openSet(date) : openSpecial(date)) }), el('button', set ? 'Back to normal order' : 'Cancel special', { onclick: () => endSpecial(date) }));
+      links.append(changeButton(date, slot, [
+        [set ? 'Choose someone else' : 'Edit special HH', set ? 'Pick who does it instead' : 'Person, occasion or date', () => (set ? openSet(date) : openSpecial(date))],
+        [set ? 'Back to normal order' : 'Cancel special HH', 'Whoever was next in line returns', () => endSpecial(date)],
+      ]));
     } else {
       who.textContent = names(slot.hosts);
       const alone = slot.hosts.length === 1 && rota.person(state, slot.hosts[0]).type === 'mandatory';
       box.append(who, el('p', alone ? 'is doing HH alone, no partner is available' : slot.hosts.length > 1 ? 'are doing HH' : 'is doing HH', { className: 'does' }));
-      links.append(
-        el('button', 'Can’t make it', { onclick: () => openChange(i) }),
-        el('button', 'Set someone', { onclick: () => openSet(date) }),
-        el('button', 'No HH', { onclick: () => apply((s) => rota.callOff(s, i), () => `No HH on ${short(date)}. ${names(slot.hosts)} moved to the next one.`) }),
-      );
-      if (slot.line) {
-        const does = box.querySelector('.does');
-        does.append(el('button', 'Why?', { className: 'why', onclick: () => openWhy(i) }));
-      }
+      links.append(changeButton(date, slot, [
+        ['Someone can’t make it', 'Postpone them or give their turn away', () => openChange(i)],
+        ['Set someone else', 'Everyone planned moves back a week', () => openSet(date)],
+        ['No HH this week', 'Cancel it and move everyone back', () => apply((s) => rota.callOff(s, i), () => `No HH on ${short(date)}. ${names(slot.hosts)} moved to the next one.`)],
+      ]));
+      if (slot.line) links.append(el('button', 'Why?', { onclick: () => openWhy(i) }));
     }
     if (links.children.length) box.append(links);
     slots.push(box);
@@ -191,6 +209,7 @@ function render() {
   $('share').hidden = !state.plan.slice(0, rota.PLAN_AHEAD).some((w) => w.hosts.length);
 
   $('people-box').hidden = !any;
+  $('people-empty').hidden = any;
   const planned = new Map();
   state.plan.forEach((w, i) => w.hosts.forEach((id) => { if (!planned.has(id)) planned.set(id, i); }));
   const rest = state.people.filter((p) => !planned.has(p.id));
@@ -199,13 +218,15 @@ function render() {
   const list = [...[...planned.keys()].map((id) => rota.person(state, id)), ...order, ...waiting];
   $('people').replaceChildren(...list.map((p) => {
     const li = el('li');
-    const row = el('button', null, { className: 'row', onclick: () => openPerson(p) });
-    const left = el('span');
+    const row = el('button', null, { className: 'row person', onclick: () => openPerson(p) });
+    const initials = el('span', p.name.split(/\s+/).slice(0, 2).map((x) => [...x][0]).join('').toUpperCase(), { className: `avatar ${p.type}` });
+    initials.setAttribute('aria-hidden', 'true');
+    const left = el('span', null, { className: 'info' });
     const status = planned.has(p.id) ? `HH ${short(rota.slotDate(state, planned.get(p.id)))}` : p.away ? `Away until ${short(p.away)}` : p.back && p.back > state.start ? `Postponed to ${short(p.back)}` : '';
     const change = p.leaves ? `last HH ${short(p.leaves)}` : p.becomesExtra ? `extra after ${short(p.becomesExtra)}` : '';
     left.append(el('b', p.name), el('small', [p.type === 'mandatory' ? 'Mandatory' : 'Extra', change || status].filter(Boolean).join(', ')));
     const n = rota.hosted(state, p.id);
-    row.append(left, el('span', n === 1 ? '1 time' : `${n} times`));
+    row.append(initials, left, el('span', n === 1 ? '1 time' : `${n} times`));
     li.append(row);
     return li;
   }));
@@ -582,7 +603,32 @@ function download(file) {
 }
 
 $('undo').onclick = () => { if (before) { state = before; before = null; save(); render(); notify('Undone.'); } };
-$('go-people').onclick = () => show('people');
+function openAdd() { $('add-status').textContent = $('add-name').value = ''; $('add-sheet').showModal(); $('add-name').focus(); }
+$('open-add').onclick = openAdd;
+$('go-people').onclick = () => { show('people'); openAdd(); };
+// Sheets close with a tap outside or a swipe down.
+for (const sheet of document.querySelectorAll('dialog')) {
+  let from = null;
+  sheet.addEventListener('click', (e) => { if (e.target === sheet && e.clientY < sheet.getBoundingClientRect().top) sheet.close(); });
+  sheet.addEventListener('touchstart', (e) => { from = sheet.scrollTop <= 0 && !e.target.closest('input, select') ? e.touches[0].clientY : null; }, { passive: true });
+  sheet.addEventListener('touchmove', (e) => {
+    if (from == null) return;
+    const dy = e.touches[0].clientY - from;
+    if (dy < 0) { from = null; sheet.style.translate = ''; return; }
+    sheet.style.transitionDuration = '0s';
+    sheet.style.translate = `0 ${dy}px`;
+  }, { passive: true });
+  const end = (e) => {
+    if (from == null) return;
+    const dy = e.changedTouches[0].clientY - from;
+    from = null;
+    sheet.style.transitionDuration = '';
+    sheet.style.translate = '';
+    if (e.type === 'touchend' && dy > 90) sheet.close();
+  };
+  sheet.addEventListener('touchend', end);
+  sheet.addEventListener('touchcancel', end);
+}
 function show(t) { if (rolling) return; tab = t; if (t === 'calendar') { month = state.start.slice(0, 7); who = 0; } notify(''); render(); scrollTo(0, 0); }
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.tab);
 
@@ -591,6 +637,8 @@ $('add').onsubmit = (e) => {
   const text = $('add-name').value;
   const type = document.querySelector('[name=add-type]:checked').value;
   if (apply((s) => rota.addPerson(s, text, type), () => `Added ${text.trim()}.`)) $('add-name').value = '';
+  $('add-status').textContent = $('notice-text').textContent;
+  $('add-name').focus();
 };
 $('shuffle').onclick = () => apply(rota.shuffle, () => 'Shuffled. Weeks already rolled stay the same.');
 $('start').onchange = (e) => apply((s) => {
@@ -628,7 +676,7 @@ $('file').onchange = async () => {
 };
 
 function open() {
-  if (rolling || $('dialog').open) return;
+  if (rolling || document.querySelector('dialog[open]')) return;
   try { state = rota.settle(state, rota.todayISO()); } catch { /* keep what we have */ }
   save();
   render();

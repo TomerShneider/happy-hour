@@ -53,15 +53,8 @@
   </section>
 
   <section id="tab-people" hidden>
-    <h1>People</h1>
-    <form id="add">
-      <input id="add-name" aria-label="Name" placeholder="Name" maxlength="30" autocomplete="off" enterkeyhint="done">
-      <fieldset class="pick"><legend class="sr">Service</legend>
-        <label><input type="radio" name="add-type" value="mandatory" checked><span>Mandatory<small>in pairs</small></span></label>
-        <label><input type="radio" name="add-type" value="extra"><span>Extra<small>solo</small></span></label>
-      </fieldset>
-      <button class="main">Add person</button>
-    </form>
+    <div class="head"><h1>People</h1><button id="open-add" class="round" aria-label="Add person"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+    <p id="people-empty" class="help">Nobody here yet. Tap + to add the first person.</p>
     <div id="people-box">
       <div class="head"><h2>In line</h2><button id="shuffle" class="quiet">Shuffle</button></div>
       <p class="help">Next up is at the top. Tap someone to put them on HH now, edit or remove them.</p>
@@ -91,9 +84,25 @@
 </nav>
 
 <dialog id="dialog" aria-labelledby="dialog-title">
+  <div class="grab" aria-hidden="true"></div>
   <h2 id="dialog-title" tabindex="-1"></h2>
   <div id="dialog-body"></div>
   <form method="dialog"><button class="quiet" id="dialog-close">Cancel</button></form>
+</dialog>
+
+<dialog id="add-sheet" aria-labelledby="add-title">
+  <div class="grab" aria-hidden="true"></div>
+  <h2 id="add-title">Add person</h2>
+  <form id="add">
+    <input id="add-name" aria-label="Name" placeholder="Name" maxlength="30" autocomplete="off" enterkeyhint="done">
+    <fieldset class="pick"><legend class="sr">Service</legend>
+      <label><input type="radio" name="add-type" value="mandatory" checked><span>Mandatory<small>in pairs</small></span></label>
+      <label><input type="radio" name="add-type" value="extra"><span>Extra<small>solo</small></span></label>
+    </fieldset>
+    <p id="add-status" class="help" role="status"></p>
+    <button class="main">Add</button>
+  </form>
+  <form method="dialog"><button class="quiet">Done</button></form>
 </dialog>
 </body>
 </html>
