@@ -45,7 +45,7 @@ ol, ul { list-style: none; padding: 0; }
 .does { color: var(--soft); margin-top: 4px; }
 .roll { width: 100%; margin-top: 18px; }
 .who.wait { color: var(--soft); font-weight: 600; }
-.links { display: flex; flex-wrap: wrap; column-gap: 22px; margin-top: 14px; padding-top: 4px; border-top: 1px solid var(--line); margin-bottom: -10px; }
+.links { display: flex; flex-wrap: wrap; column-gap: 18px; margin-top: 14px; padding-top: 4px; border-top: 1px solid var(--line); margin-bottom: -10px; }
 .links button { background: none; padding: 0; font-size: 15px; }
 .lead { background: var(--lead); color: var(--on-lead); padding-top: 20px; }
 .lead .who { font-size: clamp(36px, 11vw, 46px); margin-top: 32px; }

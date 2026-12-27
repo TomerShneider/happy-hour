@@ -7,7 +7,7 @@
 // A week is `locked` once its month is confirmed: later changes then touch as few weeks as possible.
 // `dates` holds what is known about single dates: { off, missed, note, hosts }, where `hosts`
 // is a choice made by hand for a week that isn't decided yet.
-// A special HH is a week with `special: { kind, label, counts }`. Kinds 'extra' and 'farewell'
+// A special HH is a week with `special: { kind, label, counts }`. Kind 'set' is someone put there without an occasion. Kinds 'extra' and 'farewell'
 // also set `becomesExtra` or `leaves` on the person, which take effect after that date.
 const DAY = 864e5;
 export const PLAN_AHEAD = 2;
@@ -71,9 +71,14 @@ function handPicked(s, date) {
   const ids = s.dates?.[date]?.hosts;
   return ids?.length && ids.every((id) => person(s, id) && available(person(s, id), date)) ? ids : null;
 }
-// Blocked dates need no roll, so they take their place in the plan by themselves.
+// Blocked dates and special HHs need no roll, so they take their place in the plan by themselves.
 function takeBlocked(s) {
-  while (s.plan.length < PLAN_AHEAD && blocked(s, slotDate(s, s.plan.length))) s.plan.push({ hosts: [], off: true });
+  while (s.plan.length < PLAN_AHEAD) {
+    const date = slotDate(s, s.plan.length);
+    if (blocked(s, date)) s.plan.push({ hosts: [], off: true });
+    else if (s.dates?.[date]?.special && handPicked(s, date)) decide(s);
+    else break;
+  }
   return s;
 }
 // Weeks one full round takes.
@@ -376,7 +381,7 @@ function clearEffects(s, date, ids) {
 // Puts people on an upcoming date for an occasion. Whoever was decided for it moves back a week.
 export function addSpecial(state, date, ids, { kind, label, counts }) {
   checkHosts(ids);
-  if (!label.trim()) throw new Error('Type what the occasion is.');
+  if (kind !== 'set' && !label.trim()) throw new Error('Type what the occasion is.');
   const s = cancelSpecial(state, date);
   for (const id of ids) {
     const p = person(s, id);
@@ -397,7 +402,7 @@ export function addSpecial(state, date, ids, { kind, label, counts }) {
     if (kind === 'farewell') p.leaves = date;
     if (kind === 'extra' && p.type === 'mandatory') p.becomesExtra = date;
   }
-  if (i < 0) { mark(s, date, { hosts: [...ids], special, off: false }); return s; }
+  if (i < 0) { mark(s, date, { hosts: [...ids], special, off: false }); return takeBlocked(s); }
   mark(s, date, { off: false });
   s.plan[i] = { hosts: [...ids], special, byHand: true, locked: s.plan[i].locked };
   return locked ? reseat(s, i + 1, weeks) : refill(s, i + 1, undefined, -1);

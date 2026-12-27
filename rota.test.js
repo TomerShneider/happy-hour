@@ -295,3 +295,12 @@ test('turns stay even over years with random special HHs', () => {
   for (let w = 0; w < 25; w++) s = next(roll2(s));
   assert.ok(spread(s) <= 1, String(counts(s)));
 });
+test('setting someone without an occasion pushes the rest back a week and counts', () => {
+  for (const start of [make('m1 m2 e1 e2 e3'), roll2(make('m1 m2 e1 e2 e3')), r.confirm(make('m1 m2 e1 e2 e3'), '2027-01-21')]) {
+    let s = r.addSpecial(start, '2026-12-31', [id(start, 'e2')], { kind: 'set', label: '', counts: true });
+    assert.equal(names2(s, '2027-01-21'), 'e2 m1+m2 e1 e3');
+    assert.ok(s.plan[0].special);
+    s = r.settle(r.load(JSON.parse(JSON.stringify(s))), '2027-01-01');
+    assert.equal(r.hosted(s, id(s, 'e2')), 1);
+  }
+});
