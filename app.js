@@ -115,11 +115,13 @@ function renderSlots() {
     ? rota.calendar(state, rota.slotDate(state, 5)).filter((w) => w.date >= rota.slotDate(state, 2) && w.date <= rota.slotDate(state, 5) && (w.off || w.hosts.length)) : [];
   $('later').hidden = !later.length;
   $('later-list').replaceChildren(...later.map((w) => {
-    const li = el('li', null, { className: 'row' });
+    const li = el('li');
+    const row = el('button', null, { className: 'row', onclick: () => (w.off || w.special ? openDay(w.date) : openMoveUp(w)) });
     const left = el('span');
     left.append(el('b', w.names.join(' & ') || 'No HH'));
     if (w.special?.label) left.append(el('small', w.special.label));
-    li.append(left, el('span', short(w.date)));
+    row.append(left, el('span', short(w.date)));
+    li.append(row);
     return li;
   }));
 }
@@ -486,6 +488,17 @@ function putNow(p) {
     } });
   });
   return buttons.length ? [el('p', 'Put on HH now', { className: 'label' }), ...buttons, el('p', 'Whoever was planned moves back a week.', { className: 'help' }), el('p', 'Details', { className: 'label' })] : [];
+}
+// Moves the people of a later week up to this week or next, from the HH tab.
+function openMoveUp(w) {
+  const open = [0, 1].filter((i) => !state.plan[i]?.off);
+  const buttons = open.map((i, k) => {
+    const date = rota.slotDate(state, i);
+    return el('button', `${cap(weekLabel(date))}, ${short(date)}`, { className: k ? '' : 'main', onclick: () => { $('dialog').close(); setHosts(date, w.hosts); } });
+  });
+  openDialog(`Put ${w.names.join(' & ')} on HH`,
+    el('p', `Expected on ${short(w.date)}. If you move them up, whoever was planned moves back a week.`, { className: 'help' }),
+    ...buttons, el('button', 'More options', { className: 'quiet', onclick: () => { $('dialog').close(); openDay(w.date); } }));
 }
 // Puts someone on a date with no occasion. Whoever was planned moves back a week.
 function openSet(date, first) {
