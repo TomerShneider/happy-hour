@@ -28,10 +28,14 @@ function weekLabel(iso) {
 }
 const cap = (t) => t[0].toUpperCase() + t.slice(1);
 
-function notify(text, undo = false) {
+let toastTimer;
+// Shows a message above the navigation bar. It leaves by itself unless `keep` is set.
+function notify(text, undo = false, keep = false) {
+  clearTimeout(toastTimer);
   $('notice-text').textContent = text || '';
   $('undo').hidden = !undo;
   $('notice').hidden = !text;
+  if (text && !keep) toastTimer = setTimeout(() => { $('notice').hidden = true; }, undo ? 10000 : 6000);
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch { return false; }
@@ -44,7 +48,7 @@ function apply(change, message) {
     before = old;
     const saved = save();
     render();
-    if (!saved) notify('This phone isn’t letting the app save. Changes will be lost when you close it.');
+    if (!saved) notify('This phone isn’t letting the app save. Changes will be lost when you close it.', false, true);
     else notify(message?.(), !!message);
     return true;
   } catch (err) { render(); notify(err.message); return false; }
@@ -61,24 +65,6 @@ function reel(target, text, line) {
   target.classList.add('reel');
   const h = target.clientHeight;
   return track.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-h * (rows.length - 1)}px)` }], { duration: 1500, easing: 'cubic-bezier(.15,.75,.2,1)', fill: 'forwards' }).finished;
-}
-
-// The one button on a week's card. Opens everything that can be done with that week.
-function changeButton(date, slot, options) {
-  const open = () => {
-    const list = el('div', null, { className: 'group' });
-    list.append(...options.map(([text, hint, run]) => {
-      const b = el('button', null, { className: 'row', onclick: () => { $('dialog').close(); run(); } });
-      const left = el('span');
-      left.append(el('b', text), el('small', hint));
-      b.append(left);
-      return b;
-    }));
-    openDialog(`${names(slot.hosts)}, ${short(date)}`, list);
-  };
-  const button = el('button', 'Change', { onclick: open });
-  button.setAttribute('aria-label', `Change ${short(date)}`);
-  return button;
 }
 
 function renderSlots() {
@@ -110,20 +96,17 @@ function renderSlots() {
       const set = slot.special.kind === 'set';
       if (!set) box.append(el('p', slot.special.label, { className: 'occasion' }));
       box.append(who, el('p', `${slot.hosts.length > 1 ? 'are' : 'is'} doing ${set ? 'HH, set by you' : 'a special HH'}`, { className: 'does' }));
-      links.append(changeButton(date, slot, [
-        [set ? 'Choose someone else' : 'Edit special HH', set ? 'Pick who does it instead' : 'Person, occasion or date', () => (set ? openSet(date) : openSpecial(date))],
-        [set ? 'Back to normal order' : 'Cancel special HH', 'Whoever was next in line returns', () => endSpecial(date)],
-      ]));
+      links.append(el('button', set ? 'Change person' : 'Edit', { onclick: () => (set ? openSet(date) : openSpecial(date)) }), el('button', set ? 'Back to normal' : 'Cancel special', { onclick: () => endSpecial(date) }));
     } else {
       who.textContent = names(slot.hosts);
       const alone = slot.hosts.length === 1 && rota.person(state, slot.hosts[0]).type === 'mandatory';
       box.append(who, el('p', alone ? 'is doing HH alone, no partner is available' : slot.hosts.length > 1 ? 'are doing HH' : 'is doing HH', { className: 'does' }));
-      links.append(changeButton(date, slot, [
-        ['Someone can’t make it', 'Postpone them or give their turn away', () => openChange(i)],
-        ['Set someone else', 'Everyone planned moves back a week', () => openSet(date)],
-        ['No HH this week', 'Cancel it and move everyone back', () => apply((s) => rota.callOff(s, i), () => `No HH on ${short(date)}. ${names(slot.hosts)} moved to the next one.`)],
-      ]));
-      if (slot.line) links.append(el('button', 'Why?', { onclick: () => openWhy(i) }));
+      links.append(
+        el('button', 'Can’t make it', { onclick: () => openChange(i) }),
+        el('button', 'Set someone', { onclick: () => openSet(date) }),
+        el('button', 'No HH', { onclick: () => apply((s) => rota.callOff(s, i), () => `No HH on ${short(date)}. ${names(slot.hosts)} moved to the next one.`) }),
+      );
+      if (slot.line) box.querySelector('.does').append(el('button', 'Why?', { className: 'why', onclick: () => openWhy(i) }));
     }
     if (links.children.length) box.append(links);
     slots.push(box);
@@ -163,7 +146,7 @@ async function doRoll(i) {
     try { await reel(target, names(slot.hosts), (slot.line ?? []).map((x) => name(x.id))); } finally { rolling = false; }
   }
   render();
-  if (!saved) notify('This phone isn’t letting the app save. Changes will be lost when you close it.');
+  if (!saved) notify('This phone isn’t letting the app save. Changes will be lost when you close it.', false, true);
 }
 
 function openWhy(i) {
@@ -192,7 +175,6 @@ function openWhy(i) {
   body.push(list);
   if (line.some((x) => rota.person(state, x.id).base > 0)) body.push(el('p', 'People who joined later started level with the others, so their turns include that head start.', { className: 'help' }));
   openDialog(`Why ${names(slot.hosts)}, ${short(date)}`, ...body);
-  $('dialog-close').textContent = 'Close';
 }
 
 function render() {
@@ -239,7 +221,6 @@ function render() {
 
 function openDialog(title, ...body) {
   $('dialog-title').textContent = title;
-  $('dialog-close').textContent = 'Cancel';
   $('dialog-body').replaceChildren(...body);
   $('dialog').showModal();
   $('dialog-title').focus();
@@ -285,7 +266,13 @@ function openPerson(p) {
   for (const r of pick.querySelectorAll('input')) { r.name = 'edit-type'; r.checked = r.value === p.type; }
   const away = el('input', null, { type: 'date', value: p.away ?? '', min: rota.todayISO() });
   const awayRow = el('label', 'Away until', { className: 'field' });
-  awayRow.append(away);
+  const box = el('span', null, { className: 'datebox' });
+  const icon = document.querySelector('nav [data-tab=calendar] svg').cloneNode(true);
+  const mark = () => box.classList.toggle('empty', !away.value);
+  away.oninput = away.onchange = mark;
+  mark();
+  box.append(away, icon);
+  awayRow.append(box);
   const body = [...putNow(p), input, pick, awayRow, el('p', 'Set this for vacation or sick leave. They’re skipped through that day and catch up later.', { className: 'help' }), el('button', 'Save', { className: 'main', onclick: () => {
     const type = pick.querySelector('input:checked').value;
     $('dialog').close();
@@ -297,7 +284,7 @@ function openPerson(p) {
     }, () => `Saved ${name(p.id)}.`);
   } })];
   if (p.back && !state.plan.some((w) => w.hosts.includes(p.id))) body.push(el('button', 'Cancel postponement', { onclick: () => { $('dialog').close(); apply((s) => rota.cancelPostpone(s, p.id), () => `${p.name} is back in line.`); } }));
-  body.push(el('button', 'Remove', { className: 'bad', onclick: () => { $('dialog').close(); apply((s) => rota.removePerson(s, p.id), () => `Removed ${p.name}.`); } }));
+  body.push(el('button', 'Remove', { className: 'remove', onclick: () => { $('dialog').close(); apply((s) => rota.removePerson(s, p.id), () => `Removed ${p.name}.`); } }));
   openDialog(p.name, ...body);
 }
 
@@ -358,7 +345,7 @@ function renderCalendar() {
   const next = who ? list.find((w) => w.date >= today) : null;
   $('days').replaceChildren(...list.map((w) => {
     const li = el('li');
-    const row = el('button', null, { className: `row entry ${w.status}`, onclick: () => openDay(w.date) });
+    const row = el('button', null, { className: `row entry ${w.status} ${w.special && w.status === 'expected' ? 'fixed' : ''}`, onclick: () => openDay(w.date) });
     const date = el('span', null, { className: 'date' });
     date.append(el('b', fmt(w.date, { day: 'numeric' })), el('small', fmt(w.date, who ? { month: 'short', year: '2-digit' } : { weekday: 'short' })));
     const text = el('span', null, { className: 'text' });
@@ -502,7 +489,7 @@ const setHosts = (date, ids) => apply((s) => rota.addSpecial(s, date, ids, { kin
 function putNow(p) {
   const buttons = [0, 1].filter((i) => !state.plan[i]?.hosts.includes(p.id)).map((i) => {
     const date = rota.slotDate(state, i);
-    return el('button', `${cap(weekLabel(date))}, ${short(date)}`, { onclick: () => {
+    return el('button', `${cap(weekLabel(date))}, ${short(date)}`, { className: 'choice', onclick: () => {
       $('dialog').close();
       // Mandatory people usually host in pairs, so offer a partner first.
       if (rota.typeAt(p, date) === 'mandatory') openSet(date, p.id); else setHosts(date, [p.id]);
@@ -513,13 +500,13 @@ function putNow(p) {
 // Moves the people of a later week up to this week or next, from the HH tab.
 function openMoveUp(w) {
   const open = [0, 1].filter((i) => !state.plan[i]?.off);
-  const buttons = open.map((i, k) => {
+  const buttons = open.map((i) => {
     const date = rota.slotDate(state, i);
-    return el('button', `${cap(weekLabel(date))}, ${short(date)}`, { className: k ? '' : 'main', onclick: () => { $('dialog').close(); setHosts(date, w.hosts); } });
+    return el('button', `${cap(weekLabel(date))}, ${short(date)}`, { className: 'choice', onclick: () => { $('dialog').close(); setHosts(date, w.hosts); } });
   });
   openDialog(`Put ${w.names.join(' & ')} on HH`,
     el('p', `Expected on ${short(w.date)}. If you move them up, whoever was planned moves back a week.`, { className: 'help' }),
-    ...buttons, el('button', 'More options', { className: 'quiet', onclick: () => { $('dialog').close(); openDay(w.date); } }));
+    ...buttons, el('button', 'More options', { className: 'quiet center', onclick: () => { $('dialog').close(); openDay(w.date); } }));
 }
 // Puts someone on a date with no occasion. Whoever was planned moves back a week.
 function openSet(date, first) {
@@ -691,7 +678,7 @@ try {
   state = rota.create(rota.todayISO());
 }
 open();
-if (unreadable) notify('Your saved list couldn’t be read. Restore a backup from More.');
+if (unreadable) notify('Your saved list couldn’t be read. Restore a backup from More.', false, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) open(); });
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
