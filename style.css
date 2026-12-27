@@ -23,7 +23,9 @@ h2 { font-size: 20px; font-weight: 600; letter-spacing: -.012em; margin: 32px 0 
 .help { color: var(--soft); font-size: 15px; margin-bottom: 12px; }
 button, input, select { font: inherit; color: inherit; }
 button { min-height: 44px; padding: 10px 18px; border: 0; border-radius: 12px; background: var(--control); font-weight: 600; cursor: pointer; touch-action: manipulation; }
-button:active { opacity: .7; }
+button { transition: transform .18s ease-out, opacity .18s ease-out; -webkit-tap-highlight-color: transparent; }
+button:active { transform: scale(.97); opacity: .75; transition-duration: .04s; }
+.row:active, .day:active { transform: none; }
 button:disabled { opacity: .5; }
 button.main { background: var(--main); color: var(--on-main); min-height: 50px; }
 button.quiet { background: none; padding-inline: 4px; }
@@ -82,19 +84,17 @@ nav button { flex: 1; max-width: 150px; background: none; color: var(--soft); fo
 nav svg { display: block; width: 25px; height: 25px; margin: 0 auto 1px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 nav [aria-current] { color: var(--ink); }
 nav [aria-current] svg { stroke-width: 2.2; }
-dialog {
-  position: fixed; inset: auto 0 0; margin: 0 auto; width: 100%; max-width: 520px; max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain;
-  border: 0; border-radius: 24px 24px 0 0; padding: 10px 20px calc(var(--bottom) + 14px); background: var(--bg); color: var(--ink);
-  transform: translateY(100%); transition: transform .3s cubic-bezier(.2, .8, .2, 1), translate .2s, display .3s allow-discrete, overlay .3s allow-discrete;
+dialog { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--ink); overflow: hidden; overflow: clip; }
+dialog::backdrop { background: none; }
+.scrim { position: absolute; inset: 0; background: rgb(6 14 11 / .55); opacity: 0; transition: opacity .26s ease-out; will-change: opacity; touch-action: none; }
+.up > .scrim { opacity: 1; transition-duration: .38s; }
+.panel {
+  position: absolute; inset: auto 0 0; margin: 0 auto; max-width: 520px; max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 24px 24px 0 0; padding: 10px 20px calc(var(--bottom) + 14px); background: var(--bg);
+  transform: translateY(100%); transition: transform .26s cubic-bezier(.4, 0, .8, .4); will-change: transform;
 }
-dialog[open] { transform: none; box-shadow: 0 -1px 0 var(--line); }
-dialog:not([open]) { pointer-events: none; }
-dialog::backdrop { background: rgb(6 14 11 / 0); transition: background .3s, display .3s allow-discrete, overlay .3s allow-discrete; }
-dialog[open]::backdrop { background: rgb(6 14 11 / .5); }
-@starting-style {
-  dialog[open] { transform: translateY(100%); }
-  dialog[open]::backdrop { background: rgb(6 14 11 / 0); }
-}
+.up > .panel { transform: none; transition: transform .42s cubic-bezier(.32, .72, 0, 1); }
+.grab, .sheet-head { touch-action: none; }
 .grab { width: 38px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 14px; }
 dialog h2 { margin-top: 0; }
 #dialog-body { display: grid; gap: 8px; margin-bottom: 8px; }
@@ -107,7 +107,7 @@ dialog h2 { margin-top: 0; }
 #dialog-body .field { background: var(--card); border-radius: 12px; }
 #dialog-body .field input { background: var(--control); }
 #dialog-body select { width: 100%; }
-#dialog-title:focus { outline: none; }
+#dialog-title:focus, #add-title:focus { outline: none; }
 #tab-calendar select { width: 100%; }
 #month .head { margin-top: 14px; }
 #month .head h2 { margin: 0; }
@@ -150,7 +150,7 @@ main > section { animation: enter .24s ease-out; }
 @keyframes enter { from { opacity: 0; transform: translateY(8px); } }
 @media (prefers-reduced-motion: reduce) {
   main > section { animation: none; }
-  dialog, dialog::backdrop { transition: none; }
+  .panel, .scrim, .up > .panel, .up > .scrim, button { transition: none; }
 }
 #tab-people > .head { margin-bottom: 4px; }
 #tab-people > .head h1 { margin: 0; }
@@ -165,7 +165,8 @@ main > section { animation: enter .24s ease-out; }
 #dialog-body .row > span:only-child { color: var(--ink); font-size: 17px; white-space: normal; }
 #add-title { margin-bottom: 14px; }
 @media (prefers-color-scheme: dark) {
-  dialog { background: #131b18; --card: #202b27; --control: #2c3934; --line: #35443e; }
+  .panel { background: #131b18; box-shadow: 0 -1px 0 #35443e; }
+  dialog { --card: #202b27; --control: #2c3934; --line: #35443e; }
 }
 #notice {
   position: fixed; z-index: 3; left: 16px; right: 16px; bottom: calc(var(--bottom) + 76px); max-width: 448px; margin: auto;
@@ -212,3 +213,5 @@ body:has(#notice:not([hidden])) main { padding-bottom: calc(var(--bottom) + 172p
 #check { border: 1px solid var(--mark); }
 #check h2 { margin: 4px 0 0; overflow-wrap: anywhere; }
 #check .yes { background: var(--main); color: var(--on-main); border-color: transparent; }
+/* The blurred strip is costly to redraw, so it turns solid while a pop-up is open. */
+body:has(dialog[open])::before { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }

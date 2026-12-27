@@ -237,17 +237,37 @@ function render() {
   renderCalendar();
 }
 
+// Pop-ups slide with plain transforms, which the phone's graphics chip handles on its own.
+// The dialog stays open until the slide out has finished.
+const SLIDE_OUT = 280;
+const closing = new Map();
+function openSheet(sheet) {
+  clearTimeout(closing.get(sheet));
+  closing.delete(sheet);
+  const panel = sheet.querySelector('.panel');
+  if (!sheet.open) {
+    sheet.showModal();
+    sheet.scrollTop = 0; // the browser may scroll to the title while it is still off screen
+    panel.getBoundingClientRect(); // start from below the screen
+  }
+  panel.scrollTop = 0;
+  sheet.classList.add('up');
+}
+function closeSheet(sheet = $('dialog')) {
+  if (!sheet.open || closing.has(sheet)) return;
+  document.activeElement?.blur();
+  sheet.classList.remove('up');
+  closing.set(sheet, setTimeout(() => { closing.delete(sheet); sheet.close(); }, calm.matches ? 0 : SLIDE_OUT));
+}
 function openDialog(title, ...body) {
   $('dialog-title').textContent = title;
   $('dialog-body').replaceChildren(...body);
-  $('dialog').showModal();
-  $('dialog-title').focus();
-  $('dialog').scrollTop = 0;
+  openSheet($('dialog'));
 }
 function openChange(i) {
   const { hosts } = state.plan[i];
   if (hosts.length === 1) { openChangeFor(i, hosts[0]); return; }
-  openDialog('Who can’t make it?', ...hosts.map((id) => el('button', name(id), { onclick: () => { $('dialog').close(); openChangeFor(i, id); } })));
+  openDialog('Who can’t make it?', ...hosts.map((id) => el('button', name(id), { onclick: () => { closeSheet(); openChangeFor(i, id); } })));
 }
 const has = (i) => `${names(state.plan[i].hosts)} ${state.plan[i].hosts.length > 1 ? 'have' : 'has'} ${short(rota.slotDate(state, i))}`;
 function openChangeFor(i, id) {
@@ -255,7 +275,7 @@ function openChangeFor(i, id) {
   const body = options.length ? [el('p', 'Postpone to', { className: 'label' })] : [];
   for (const { weeks, date: to, swapWith } of options) {
     body.push(el('button', `${cap(weekLabel(to))}, ${short(to)}${swapWith ? `, swap with ${name(swapWith)}` : ''}`, { onclick: () => {
-      $('dialog').close();
+      closeSheet();
       apply((s) => rota.postpone(s, i, id, weeks), () => `${name(id)} moved to ${short(to)}. ${has(i)}.`);
     } }));
   }
@@ -265,7 +285,7 @@ function openChangeFor(i, id) {
     select.setAttribute('aria-label', 'Who takes it instead');
     select.append(el('option', 'Choose someone', { value: '' }), ...others.map((p) => el('option', p.name, { value: p.id })));
     select.onchange = () => {
-      $('dialog').close();
+      closeSheet();
       const other = +select.value;
       apply((s) => rota.replace(s, i, id, other), () => {
         const at = state.plan.findIndex((w) => w.hosts.includes(id));
@@ -293,7 +313,7 @@ function openPerson(p) {
   awayRow.append(box);
   const body = [...putNow(p), input, pick, awayRow, el('p', 'Set this for vacation or sick leave. They’re skipped through that day and catch up later.', { className: 'help' }), el('button', 'Save', { className: 'main', onclick: () => {
     const type = pick.querySelector('input:checked').value;
-    $('dialog').close();
+    closeSheet();
     const until = away.value || null;
     apply((s) => {
       if (until && until < rota.todayISO()) throw new Error('Pick today or a later date.');
@@ -301,8 +321,8 @@ function openPerson(p) {
       return until === (p.away ?? null) ? out : rota.setAway(out, p.id, until);
     }, () => `Saved ${name(p.id)}.`);
   } })];
-  if (p.back && !state.plan.some((w) => w.hosts.includes(p.id))) body.push(el('button', 'Cancel postponement', { onclick: () => { $('dialog').close(); apply((s) => rota.cancelPostpone(s, p.id), () => `${p.name} is back in line.`); } }));
-  body.push(el('button', 'Remove', { className: 'remove', onclick: () => { $('dialog').close(); apply((s) => rota.removePerson(s, p.id), () => `Removed ${p.name}.`); } }));
+  if (p.back && !state.plan.some((w) => w.hosts.includes(p.id))) body.push(el('button', 'Cancel postponement', { onclick: () => { closeSheet(); apply((s) => rota.cancelPostpone(s, p.id), () => `${p.name} is back in line.`); } }));
+  body.push(el('button', 'Remove', { className: 'remove', onclick: () => { closeSheet(); apply((s) => rota.removePerson(s, p.id), () => `Removed ${p.name}.`); } }));
   openDialog(p.name, ...body);
 }
 
@@ -403,7 +423,7 @@ function openDay(date) {
   const w = rota.calendar(state, date).find((x) => x.date === date);
   if (!w) return;
   const past = date < state.start;
-  const close = (fn) => () => { $('dialog').close(); fn(); };
+  const close = (fn) => () => { closeSheet(); fn(); };
   const button = (text, fn, props = {}) => el('button', text, { ...props, onclick: close(fn) });
   const body = [];
   const tag = !past && holiday(date);
@@ -495,7 +515,7 @@ function openSpecial(date) {
     const chosen = ids();
     const to = when.value;
     const text = kind.value === 'other' ? custom.value : OCCASIONS.find(([k]) => k === kind.value)[1];
-    $('dialog').close();
+    closeSheet();
     apply((s) => rota.addSpecial(old && to !== old.date ? rota.cancelSpecial(s, old.date) : s, to, chosen, { kind: kind.value, label: text, counts: counts.checked }),
       () => `${names(chosen)} ${chosen.length > 1 ? 'have' : 'has'} ${short(to)}: ${text.trim()}. The other dates were adjusted.`);
   } });
@@ -508,7 +528,7 @@ function putNow(p) {
   const buttons = [0, 1].filter((i) => !state.plan[i]?.hosts.includes(p.id)).map((i) => {
     const date = rota.slotDate(state, i);
     return el('button', `${cap(weekLabel(date))}, ${short(date)}`, { className: 'choice', onclick: () => {
-      $('dialog').close();
+      closeSheet();
       // Mandatory people usually host in pairs, so offer a partner first.
       if (rota.typeAt(p, date) === 'mandatory') openSet(date, p.id); else setHosts(date, [p.id]);
     } });
@@ -520,11 +540,11 @@ function openMoveUp(w) {
   const open = [0, 1].filter((i) => !state.plan[i]?.off);
   const buttons = open.map((i) => {
     const date = rota.slotDate(state, i);
-    return el('button', `${cap(weekLabel(date))}, ${short(date)}`, { className: 'choice', onclick: () => { $('dialog').close(); setHosts(date, w.hosts); } });
+    return el('button', `${cap(weekLabel(date))}, ${short(date)}`, { className: 'choice', onclick: () => { closeSheet(); setHosts(date, w.hosts); } });
   });
   openDialog(`Put ${w.names.join(' & ')} on HH`,
     el('p', `Expected on ${short(w.date)}. If you move them up, whoever was planned moves back a week.`, { className: 'help' }),
-    ...buttons, el('button', 'More options', { className: 'quiet center', onclick: () => { $('dialog').close(); openDay(w.date); } }));
+    ...buttons, el('button', 'More options', { className: 'quiet center', onclick: () => { closeSheet(); openDay(w.date); } }));
 }
 // Puts someone on a date with no occasion. Whoever was planned moves back a week.
 function openSet(date, first) {
@@ -541,7 +561,7 @@ function openSet(date, first) {
       error.textContent = !ids.length ? 'Choose who does it.' : ids[0] === ids[1] ? 'Choose two different people.' : '';
       error.hidden = !error.textContent;
       if (!error.hidden) return;
-      $('dialog').close();
+      closeSheet();
       setHosts(date, ids);
     } }));
 }
@@ -570,9 +590,9 @@ $('unconfirm').onclick = () => apply((s) => rota.unconfirm(s, `${month}-01`), ()
 
 const monthList = () => rota.calendar(state, monthEnd(month)).filter((w) => w.date.startsWith(month));
 $('share-month').onclick = () => openDialog(`Share ${monthName(month)}`,
-  el('button', 'As an image', { className: 'main', onclick: () => { $('dialog').close(); shareImage(); } }),
+  el('button', 'As an image', { className: 'main', onclick: () => { closeSheet(); shareImage(); } }),
   el('button', 'As text', { onclick: () => {
-    $('dialog').close();
+    closeSheet();
     const text = [`HH in ${monthName(month)}`, ...monthList().map((w) => `${short(w.date)}: ${title(w)}${w.special ? w.special.label && `, ${w.special.label}` : w.status === 'expected' ? ' (expected)' : ''}${w.note ? `, ${w.note}` : ''}`)].join('\n');
     shareOr({ text }, async () => { await navigator.clipboard.writeText(text); notify('Copied. Paste it in your group chat.'); });
   } }));
@@ -608,32 +628,56 @@ function download(file) {
 }
 
 $('undo').onclick = () => { if (before) { state = before; before = null; save(); render(); notify('Undone.'); } };
-function openAdd() { $('add-status').textContent = $('add-name').value = ''; $('add-sheet').showModal(); $('add-name').focus(); }
+const touchScreen = matchMedia('(pointer: coarse)');
+function openAdd() {
+  $('add-status').textContent = $('add-name').value = '';
+  openSheet($('add-sheet'));
+  // On a phone this would pull the keyboard up in the middle of the slide.
+  if (!touchScreen.matches) $('add-name').focus();
+}
 $('open-add').onclick = openAdd;
 $('go-people').onclick = () => { show('people'); openAdd(); };
-// Sheets close with a tap outside or a swipe down.
+// Sheets close with the x, Escape, a tap outside or a swipe down.
 for (const sheet of document.querySelectorAll('dialog')) {
+  const panel = sheet.querySelector('.panel');
+  const scrim = sheet.querySelector('.scrim');
   let from = null;
-  sheet.addEventListener('click', (e) => { if (e.target === sheet && e.clientY < sheet.getBoundingClientRect().top) sheet.close(); });
-  sheet.addEventListener('touchstart', (e) => { from = sheet.scrollTop <= 0 && !e.target.closest('input, select') ? e.touches[0].clientY : null; }, { passive: true });
-  sheet.addEventListener('touchmove', (e) => {
-    if (from == null) return;
-    const dy = e.touches[0].clientY - from;
-    if (dy < 0) { from = null; sheet.style.translate = ''; return; }
-    sheet.style.transitionDuration = '0s';
-    sheet.style.translate = `0 ${dy}px`;
+  let last = null;
+  sheet.addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(sheet); });
+  sheet.addEventListener('submit', (e) => { if (e.target.method === 'dialog') { e.preventDefault(); closeSheet(sheet); } });
+  scrim.addEventListener('click', () => closeSheet(sheet));
+  const drag = (dy) => {
+    panel.style.transition = scrim.style.transition = dy == null ? '' : 'none';
+    panel.style.transform = dy == null ? '' : `translateY(${dy}px)`;
+    scrim.style.opacity = dy == null ? '' : 1 - dy / panel.offsetHeight;
+  };
+  panel.addEventListener('touchstart', (e) => {
+    const handle = e.target.closest('.grab, .sheet-head') || panel.scrollHeight <= panel.clientHeight;
+    from = handle && !e.target.closest('input, select') ? { y: e.touches[0].clientY, moved: false } : null;
+  }, { passive: true });
+  panel.addEventListener('touchmove', (e) => {
+    if (!from) return;
+    const y = e.touches[0].clientY;
+    const dy = y - from.y;
+    if (!from.moved && Math.abs(dy) < 6) return;
+    from.moved = true;
+    last = { y, t: e.timeStamp, speed: last ? (y - last.y) / Math.max(1, e.timeStamp - last.t) : 0 };
+    drag(Math.max(0, dy));
   }, { passive: true });
   const end = (e) => {
-    if (from == null) return;
-    const dy = e.changedTouches[0].clientY - from;
-    from = null;
-    sheet.style.transitionDuration = '';
-    sheet.style.translate = '';
-    if (e.type === 'touchend' && dy > 90) sheet.close();
+    if (from?.moved) {
+      const dy = e.changedTouches[0].clientY - from.y;
+      const flick = last?.speed > 0.5;
+      drag(null);
+      if (e.type === 'touchend' && dy > 0 && (dy > 90 || flick)) closeSheet(sheet);
+    }
+    from = last = null;
   };
-  sheet.addEventListener('touchend', end);
-  sheet.addEventListener('touchcancel', end);
+  panel.addEventListener('touchend', end);
+  panel.addEventListener('touchcancel', end);
 }
+// iPhone only shows the pressed look of buttons when the page listens for touches.
+document.addEventListener('touchstart', () => {}, { passive: true });
 function show(t) { if (rolling) return; tab = t; if (t === 'calendar') { month = state.start.slice(0, 7); who = 0; } notify(''); render(); scrollTo(0, 0); }
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.tab);
 
@@ -681,7 +725,7 @@ $('file').onchange = async () => {
 };
 
 function open() {
-  if (rolling || document.querySelector('dialog[open]')) return;
+  if (rolling || document.querySelector('dialog.up')) return;
   try { state = rota.settle(state, rota.todayISO()); } catch { /* keep what we have */ }
   save();
   render();

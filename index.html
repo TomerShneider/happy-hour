@@ -85,14 +85,19 @@
 </nav>
 
 <dialog id="dialog" aria-labelledby="dialog-title">
+  <div class="scrim"></div>
+  <div class="panel">
   <div class="grab" aria-hidden="true"></div>
-  <div class="sheet-head"><h2 id="dialog-title" tabindex="-1"></h2><form method="dialog"><button class="close" id="dialog-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div>
+  <div class="sheet-head"><h2 id="dialog-title" tabindex="-1" autofocus></h2><form method="dialog"><button class="close" id="dialog-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div>
   <div id="dialog-body"></div>
+  </div>
 </dialog>
 
 <dialog id="add-sheet" aria-labelledby="add-title">
+  <div class="scrim"></div>
+  <div class="panel">
   <div class="grab" aria-hidden="true"></div>
-  <div class="sheet-head"><h2 id="add-title">Add person</h2><form method="dialog"><button class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div>
+  <div class="sheet-head"><h2 id="add-title" tabindex="-1" autofocus>Add person</h2><form method="dialog"><button class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div>
   <form id="add">
     <input id="add-name" aria-label="Name" placeholder="Name" maxlength="30" autocomplete="off" enterkeyhint="done">
     <fieldset class="pick"><legend class="sr">Service</legend>
@@ -102,6 +107,7 @@
     <p id="add-status" class="help" role="status"></p>
     <button class="main">Add</button>
   </form>
+  </div>
 </dialog>
 </body>
 </html>
