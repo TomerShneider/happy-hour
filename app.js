@@ -241,6 +241,28 @@ function render() {
 // The dialog stays open until the slide out has finished.
 const SLIDE_OUT = 280;
 const closing = new Map();
+// iPhone halves the frame rate in Low Power Mode. A long slide looks choppy then, so
+// pop-ups switch to a short move with a fade. Checked at start, on return, and on each opening.
+const SLOW = 'happy-hour-slow';
+try { document.documentElement.classList.toggle('slow', localStorage.getItem(SLOW) === '1'); } catch { /* measured shortly */ }
+let measuring = false;
+function measureFrames() {
+  if (measuring) return;
+  measuring = true;
+  const gaps = [];
+  let before = 0;
+  const tick = (now) => {
+    if (before) gaps.push(now - before);
+    before = now;
+    if (gaps.length < 13) { requestAnimationFrame(tick); return; }
+    measuring = false;
+    const slow = gaps.sort((a, b) => a - b)[6] > 25;
+    try { localStorage.setItem(SLOW, slow ? '1' : ''); } catch { /* measured again next time */ }
+    const set = () => (document.querySelector('dialog[open]') ? setTimeout(set, 400) : document.documentElement.classList.toggle('slow', slow));
+    set();
+  };
+  requestAnimationFrame(tick);
+}
 function openSheet(sheet) {
   clearTimeout(closing.get(sheet));
   closing.delete(sheet);
@@ -248,7 +270,13 @@ function openSheet(sheet) {
   if (!sheet.open) {
     sheet.showModal();
     sheet.scrollTop = 0; // the browser may scroll to the title while it is still off screen
-    panel.getBoundingClientRect(); // start from below the screen
+    panel.scrollTop = 0;
+    // Let the phone draw the pop-up first, so the slide itself has nothing left to do.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (sheet.open && !closing.has(sheet)) sheet.classList.add('up');
+      measureFrames();
+    }));
+    return;
   }
   panel.scrollTop = 0;
   sheet.classList.add('up');
@@ -725,7 +753,7 @@ $('file').onchange = async () => {
 };
 
 function open() {
-  if (rolling || document.querySelector('dialog.up')) return;
+  if (rolling || [...document.querySelectorAll('dialog[open]')].some((d) => !closing.has(d))) return;
   try { state = rota.settle(state, rota.todayISO()); } catch { /* keep what we have */ }
   save();
   render();
@@ -741,6 +769,7 @@ try {
 }
 open();
 if (unreadable) notify('Your saved list couldn’t be read. Restore a backup from More.', false, true);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) open(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { open(); measureFrames(); } });
+setTimeout(measureFrames, 1200);
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
