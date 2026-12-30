@@ -803,6 +803,30 @@ try {
 }
 open();
 if (unreadable) notify('Your saved list couldn’t be read. Restore a backup from More.', false, true);
+// The real height of the app on the Home Screen. Something pinned to the screen edges has
+// the right size until a keyboard has been open, after which iOS can report it too small.
+const frame = { width: 0, height: 0, typed: false };
+function measureFrame() {
+  if (!matchMedia('(display-mode: standalone)').matches && !navigator.standalone) return;
+  const probe = el('div');
+  probe.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none';
+  document.body.append(probe);
+  const { width } = probe.getBoundingClientRect();
+  let { height } = probe.getBoundingClientRect();
+  probe.remove();
+  // Never taller than the glass itself.
+  const upright = innerWidth <= innerHeight;
+  const glass = upright ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+  if (glass) height = Math.min(height, glass);
+  if (width === frame.width && frame.typed && height < frame.height) return;
+  if (width !== frame.width) frame.typed = false;
+  frame.width = width;
+  frame.height = height;
+  document.documentElement.style.setProperty('--app-height', `${height}px`);
+}
+measureFrame();
+document.addEventListener('focusin', (e) => { if (e.target.matches('input:not([type=radio], [type=checkbox])')) frame.typed = true; });
+for (const type of ['resize', 'pageshow', 'load']) window.addEventListener(type, measureFrame);
 // iPhone moves the whole page up to show a field above the keyboard, and doesn't always
 // move it back. Put it back once nothing is being typed.
 const settleFrame = () => { if (!document.activeElement?.matches('input:not([type=radio], [type=checkbox]), select')) scrollTo(0, 0); };

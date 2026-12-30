@@ -18,7 +18,8 @@
    After the keyboard closes, iOS 26 can leave fixed elements stuck in the middle of the screen. */
 html { height: 100%; overflow: hidden; background: var(--bg); }
 body { position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
-@media (display-mode: standalone) { body { height: 100vh; } }
+/* From the Home Screen, iPhone reports 100vh taller than the screen. app.js measures the real height. */
+@media (display-mode: standalone) { body { height: var(--app-height, 100%); } }
 body { background: var(--bg); color: var(--ink); font: 17px/1.4 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; }
 main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: calc(var(--top) + 20px) max(16px, calc(50% - 224px)) 32px; }
 h1 { font-size: 30px; font-weight: 700; letter-spacing: -.022em; line-height: 1.2; }
@@ -89,7 +90,7 @@ nav button { flex: 1; max-width: 150px; background: none; color: var(--soft); fo
 nav svg { display: block; width: 25px; height: 25px; margin: 0 auto 1px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 nav [aria-current] { color: var(--ink); }
 nav [aria-current] svg { stroke-width: 2.2; }
-dialog { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--ink); overflow: hidden; overflow: clip; }
+dialog { position: absolute; inset: 0 0 auto; width: 100%; height: var(--app-height, 100%); max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--ink); overflow: hidden; overflow: clip; }
 dialog::backdrop { background: none; }
 .scrim { position: absolute; inset: 0; background: rgb(6 14 11 / .55); opacity: 0; transition: opacity .26s ease-out; will-change: opacity; touch-action: none; }
 .up > .scrim { opacity: 1; transition-duration: .38s; }
