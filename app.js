@@ -41,11 +41,13 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch { return false; }
 }
 // Runs a change. `message` gets the new state and returns what to tell the user.
-function apply(change, message) {
+function apply(change, message, wholeSchedule = false) {
   try {
     const old = state;
     const settled = rota.settle(state, rota.todayISO());
-    const result = rota.toldMoved(settled, change(settled));
+    const next = change(settled);
+    // When every HH moves to a new day, confirmations move along with it.
+    const result = wholeSchedule ? { state: next, moved: [] } : rota.toldMoved(settled, next);
     state = result.state;
     before = old;
     const saved = save();
@@ -204,7 +206,8 @@ function openWhy(i) {
   const line = slot.line.filter((x) => rota.person(state, x.id));
   const first = line[0] && rota.person(state, line[0].id);
   const body = [el('p', 'Fewest turns goes first. If that’s a tie, whoever is further ahead in line. Nobody goes two weeks in a row if someone else can. Nothing is random.', { className: 'help' })];
-  if (slot.byHand) body.push(el('p', 'You chose who takes this week. This is how the line stood.'));
+  if (state.dates[date]?.told) body.push(el('p', 'Confirmed, so this date stays. This is how the line stood when it was planned.'));
+  else if (slot.byHand) body.push(el('p', 'You chose who takes this week. This is how the line stood.'));
   else if (first && !slot.hosts.includes(first.id)) {
     body.push(el('p', slot.kept != null && rota.person(state, slot.kept)
       ? `${name(slot.kept)} already had this week and kept it. Their partner was the next mandatory person who fits.`
@@ -513,7 +516,7 @@ function openDay(date) {
   } else if (w.off) body.push(button('Put it back on', () => apply((s) => rota.block(s, date, false), () => `HH is back on for ${short(date)}.`)));
   else {
     const pick = hostPickers(w.hosts);
-    const chosen = !!state.dates[date]?.hosts;
+    const chosen = !!state.dates[date]?.hosts && !state.dates[date].held;
     body.push(el('p', 'Set who does it', { className: 'label' }), ...pick.nodes,
       button('Set for this date', () => apply((s) => rota.choose(s, date, pick.ids()), () => `${names(pick.ids())} set for ${short(date)}. The dates before it were adjusted.`), { className: 'main' }));
     if (chosen) body.push(button('Go back to the normal order', () => apply((s) => rota.choose(s, date, null), () => 'Back to the normal order.')));
@@ -584,7 +587,7 @@ function openSpecial(date) {
   openDialog(old ? 'Edit special HH' : 'Special HH', label('Who'), hosts, more, label('Occasion'), kind, custom, effect, label('Date'), when, countRow, error, save);
 }
 const setHosts = (date, ids) => apply((s) => rota.addSpecial(s, date, ids, { kind: 'set', label: '', counts: true }),
-  () => `${names(ids)} ${ids.length > 1 ? 'have' : 'has'} ${short(date)}. The rest moved back a week.`);
+  () => `${names(ids)} ${ids.length > 1 ? 'have' : 'has'} ${short(date)}. The rest moved back${Object.entries(state.dates).some(([d, x]) => d > date && x.told) ? ', and confirmed dates stayed' : ' a week'}.`);
 // Buttons that put one person on this week or next, from the People tab.
 function putNow(p) {
   const buttons = [0, 1].filter((i) => !state.plan[i]?.hosts.includes(p.id)).map((i) => {
@@ -754,9 +757,11 @@ $('add').onsubmit = (e) => {
 $('shuffle').onclick = () => apply(rota.shuffle, () => 'Shuffled. Weeks already rolled stay the same.');
 $('start').onchange = (e) => apply((s) => {
   if (!e.target.value || e.target.value < rota.todayISO()) throw new Error('Pick today or a later date.');
-  return { ...s, start: e.target.value };
-}, () => `Next HH is ${short(state.start)}.`);
-$('every').onchange = (e) => apply((s) => ({ ...s, everyWeeks: +e.target.value }), () => 'Schedule changed.');
+  return rota.reschedule(s, { start: e.target.value });
+}, () => `Next HH is ${short(state.start)}. ${carried()}`.trim(), true);
+$('every').onchange = (e) => apply((s) => rota.reschedule(s, { everyWeeks: +e.target.value }), () => `Schedule changed. ${carried()}`.trim(), true);
+// After the schedule moved: remind that people who agreed to a date have a new one.
+const carried = () => (Object.entries(state.dates).some(([d, x]) => d >= state.start && x.told) ? 'Confirmed HHs moved along, so tell those people the new dates.' : '');
 
 async function shareOr(data, fallback) {
   try { if (navigator.share && (!data.files || navigator.canShare?.(data))) await navigator.share(data); else await fallback(); return true; }

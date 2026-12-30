@@ -324,23 +324,97 @@ test('asks about each past HH; yes, someone else and no all keep the line right'
   assert.deepEqual([r.hosted(half, id(s, 'm1')), r.hosted(half, id(s, 'm2'))], [1, 0]);
   assert.deepEqual(r.toCheck(r.load({ ...s, history: s.history.map(({ check, ...h }) => h) })), []);
 });
-test('confirming a person belongs to their date, survives rolling, and lapses when the date changes', () => {
-  let s = roll2(make('m1 m2 e1 e2 e3'));
-  const e1 = id(s, 'e1');
-  s = r.setTold(s, '2027-01-07', e1, true);
-  s = r.setTold(s, '2027-01-14', id(s, 'e2'), true); // not decided yet
-  const on = (x, d) => r.calendar(x, d).find((w) => w.date === d).told;
-  assert.deepEqual(on(s, '2027-01-07'), [e1]);
-  // Time passing and rolling don't touch it.
-  const later = r.roll(r.settle(s, '2027-01-01'));
-  assert.deepEqual(on(later, '2027-01-14'), [id(s, 'e2')]);
-  assert.equal(r.toldMoved(s, later).moved.length, 0);
-  // Pushing everyone back does, and says who to tell and when their new date is.
-  const pushed = r.addSpecial(s, '2026-12-31', [id(s, 'e3')], { kind: 'set', label: '', counts: true });
-  const { state, moved } = r.toldMoved(s, pushed);
-  assert.deepEqual(moved, [{ id: e1, date: '2027-01-07', next: '2027-01-14' }, { id: id(s, 'e2'), date: '2027-01-14', next: '2027-01-21' }]);
-  assert.ok(!state.dates['2027-01-07'] && !state.dates['2027-01-14']);
-  assert.deepEqual(r.load(JSON.parse(JSON.stringify(s))), s);
-  assert.deepEqual(on(r.setTold(s, '2027-01-07', e1, false), '2027-01-07'), []);
-  assert.equal(r.toldMoved(s, r.removePerson(s, e1)).moved.some((m) => m.id === e1), false);
+const TOLD = (s, date, ...names) => names.reduce((x, n) => r.setTold(x, date, id(x, n), true), s);
+const on = (s, date) => { const w = r.calendar(s, date).find((x) => x.date === date); return `${w.names.join('+')}:${w.told.length}`; };
+test('a confirmed HH keeps its people and date through every other change', () => {
+  const base = roll2(make('m1 m2 e1 e2 e3 m3 m4 e4 e5'));
+  // One decided week and one that isn't decided yet, both confirmed.
+  const far = '2027-01-21';
+  const who = r.calendar(base, far).at(-1).names;
+  const s = TOLD(TOLD(base, '2027-01-07', 'e1'), far, who[0]);
+  const same = (x, why) => { assert.equal(on(x, '2027-01-07'), 'e1:1', why); assert.equal(on(x, far), `${who.join('+')}:1`, why); assert.equal(r.toldMoved(s, x).moved.length, 0, why); };
+  const spare = 'e5';
+  same(s, 'nothing');
+  same(r.addSpecial(s, '2026-12-31', [id(s, spare)], { kind: 'set', label: '', counts: true }), 'set someone');
+  same(r.callOff(s, 0), 'no HH');
+  same(r.putBack(r.callOff(s, 0), 0), 'put back');
+  same(r.shuffle(s, () => 0.3), 'shuffle');
+  same(r.addPerson(s, 'new', 'extra'), 'add');
+  same(r.removePerson(s, id(s, spare)), 'remove someone else');
+  same(r.postpone(s, 0, id(s, 'm1'), 2), 'postpone');
+  same(r.block(s, '2027-01-14', true), 'block a date between');
+  same(r.lock(s, '2027-01-31'), 'lock');
+  same(r.unlock(r.lock(s, '2027-01-31'), '2027-01-01'), 'unlock');
+  same(r.callOff(r.lock(s, '2027-01-31'), 0), 'no HH in a locked month');
+  same(r.load(JSON.parse(JSON.stringify(s))), 'reload');
+  // Rolling and time passing.
+  const later = r.roll(r.settle(s, '2027-01-08'));
+  assert.equal(on(later, far), `${who.join('+')}:1`);
+});
+test('changing the HH day keeps confirmations, hand-set hosts, specials, notes and cancelled dates', () => {
+  let s = roll2(make('m1 m2 e1 e2 e3 e4 e5 e6'));
+  s = TOLD(s, '2027-01-07', 'e1');
+  s = TOLD(s, '2027-01-14', 'e2');
+  s = r.addSpecial(s, '2027-01-28', [id(s, 'e6')], { kind: 'farewell', label: 'Farewell', counts: true });
+  s = r.setNote(r.block(s, '2027-02-04', true), '2027-01-14', 'Pizza');
+  const view = (x) => r.calendar(x, r.slotDate(x, 6)).filter((w) => w.date >= x.start).map((w) => [w.names.join('+'), w.told.length, w.status, w.note, w.special?.label ?? '']);
+  for (const start of ['2026-12-30', '2027-01-01', '2027-01-06']) {
+    const x = r.reschedule(s, { start });
+    assert.deepEqual(view(x), view(s), start);
+    assert.equal(r.person(x, id(x, 'e6')).leaves, r.slotDate(x, 4));
+    assert.deepEqual(r.reschedule(x, { start: s.start }), s, 'and back');
+  }
+  assert.deepEqual(view(r.reschedule(s, { everyWeeks: 2 })), view(s));
+});
+test('dates left behind by the old way of changing the day are picked up again', () => {
+  let s = r.addSpecial(roll2(make('e1 e2 e3 e4 e5')), '2027-01-21', [id(make('e1 e2 e3 e4 e5'), 'e5')], { kind: 'birthday', label: 'Birthday', counts: true });
+  s = r.setNote(s, '2027-01-28', 'Pizza');
+  const x = r.settle({ ...s, start: '2026-12-30' }, '2026-12-30');
+  assert.equal(r.calendar(x, '2027-01-20').at(-1).special.label, 'Birthday');
+  assert.equal(r.calendar(x, '2027-01-27').at(-1).note, 'Pizza');
+});
+test('changing a confirmed HH itself still works, and says who to tell', () => {
+  const s = TOLD(roll2(make('m1 m2 e1 e2 e3 m3 m4')), '2027-01-07', 'e1');
+  const set = r.toldMoved(s, r.addSpecial(s, '2027-01-07', [id(s, 'e3')], { kind: 'set', label: '', counts: true }));
+  assert.deepEqual(set.moved, [{ id: id(s, 'e1'), date: '2027-01-07', next: '2027-01-14' }]);
+  assert.ok(!set.state.dates['2027-01-07']?.told);
+  const moved = r.toldMoved(s, r.postpone(s, 1, id(s, 'e1'), 1)).moved;
+  assert.deepEqual([moved[0].id, moved[0].next], [id(s, 'e1'), '2027-01-14']);
+  // Moving the confirmed person up to this week replaces their later date.
+  const up = r.toldMoved(s, r.addSpecial(s, '2026-12-31', [id(s, 'e1')], { kind: 'set', label: '', counts: true }));
+  assert.equal(up.moved[0].next, '2026-12-31');
+  assert.ok(!r.calendar(up.state, '2027-01-28').some((w) => w.date > '2026-12-31' && w.hosts.includes(id(s, 'e1'))));
+  // Half of a pair drops out: the confirmed half stays.
+  const pair = TOLD(roll2(make('m1 m2 m3 m4 e1')), '2026-12-31', 'm1');
+  const half = r.postpone(pair, 0, id(pair, 'm2'), 1);
+  assert.ok(half.plan[0].hosts.includes(id(pair, 'm1')) && half.plan[0].hosts.length === 2);
+  // Taking a confirmation back frees the date again.
+  const free = r.setTold(TOLD(s, '2027-01-21', r.calendar(s, '2027-01-21').at(-1).names[0]), '2027-01-21', r.calendar(s, '2027-01-21').at(-1).hosts[0], false);
+  assert.ok(!free.dates['2027-01-21']);
+});
+test('years of random changes with confirmations: confirmed dates never move by themselves', () => {
+  let seed = 23; const rnd = (n) => { seed = (seed * 16807) % 2147483647; return seed % n; };
+  let s = make('m1 e1 m2 e2 m3 e3 m4 e4 m5 m6 e5');
+  for (let w = 0; w < 200; w++) {
+    s = roll2(s);
+    if (w % 6 === 0) s = r.lock(s, r.slotDate(s, 3));
+    const d = r.slotDate(s, rnd(6));
+    const c = r.calendar(s, d).find((x) => x.date === d);
+    if (c.hosts.length) s = r.setTold(s, d, c.hosts[0], true);
+    const act = rnd(5);
+    const free = [0, 1].filter((i) => !s.dates[r.slotDate(s, i)]?.told && !s.plan[i].special);
+    let n = s;
+    if (act === 0 && free.length) n = r.callOff(s, free[0]);
+    if (act === 1) n = r.shuffle(s);
+    if (act === 2 && free.length) {
+      const busy = Object.values(s.dates).flatMap((x) => x.told ?? []);
+      const p = s.people.find((x) => !busy.includes(x.id));
+      if (p) n = r.addSpecial(s, r.slotDate(s, free[0]), [p.id], SP('birthday'));
+    }
+    if (act === 3) n = r.reschedule(r.reschedule(s, { start: r.toISO(r.dayNumber(s.start) + 1) }), { start: s.start });
+    const { moved, state } = r.toldMoved(s, n);
+    assert.equal(moved.length, 0, `week ${w}, change ${act}`);
+    s = next(r.load(JSON.parse(JSON.stringify(state))));
+    assert.ok(uniq(s) && spread(s) <= 4, `week ${w}: ${counts(s)}`);
+  }
 });

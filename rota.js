@@ -8,6 +8,8 @@
 // `dates` holds what is known about single dates: { off, missed, note, hosts }, where `hosts`
 // is a choice made by hand for a week that isn't decided yet, and `told` lists who has been
 // talked to and knows they host that date.
+// A confirmed week is held: it keeps its hosts and date through every change to other weeks.
+// `held` marks hosts that were fixed on an undecided date only because someone was confirmed.
 // A special HH is a week with `special: { kind, label, counts }`. Kind 'set' is someone put there without an occasion. Kinds 'extra' and 'farewell'
 // also set `becomesExtra` or `leaves` on the person, which take effect after that date.
 const DAY = 864e5;
@@ -53,12 +55,58 @@ export function settle(state, today) {
         p.back = null;
       }
     } else if (s.people.length) mark(s, s.start, { missed: true });
-    mark(s, s.start, { hosts: undefined, special: undefined });
+    mark(s, s.start, { hosts: undefined, special: undefined, held: undefined });
     s.start = slotDate(s, 1);
   }
   for (const p of s.people) if (p.becomesExtra && p.becomesExtra < today) { p.type = 'extra'; p.becomesExtra = null; }
   const gone = s.people.filter((p) => p.leaves && p.leaves < today);
-  return takeBlocked(gone.reduce((out, p) => removePerson(out, p.id), s));
+  return holdConfirmed(takeBlocked(gone.reduce((out, p) => removePerson(out, p.id), snapDates(s))));
+}
+
+const stepOf = (s) => s.everyWeeks * 7;
+const onSchedule = (s, date) => (dayNumber(date) - dayNumber(s.start)) % stepOf(s) === 0;
+// Dates left over from before the HH day was changed move to that week's HH.
+function snapDates(s) {
+  const week = (d) => Math.floor((dayNumber(d) + 4) / 7);
+  for (const date of Object.keys(s.dates).filter((d) => d >= s.start && !onSchedule(s, d)).sort()) {
+    const near = Math.round((dayNumber(date) - dayNumber(s.start)) / stepOf(s));
+    const to = [near, near - 1, near + 1].filter((n) => n >= 0).map((n) => slotDate(s, n)).find((d) => week(d) === week(date));
+    if (!to) continue;
+    const old = { ...s.dates[date] };
+    delete s.dates[date];
+    const decided = planIndex(s, to) >= 0;
+    const here = s.dates[to] ?? {};
+    if (decided || here.hosts || here.off) { delete old.hosts; delete old.special; delete old.held; delete old.off; }
+    mark(s, to, { ...old, ...here });
+    if (old.special) for (const p of s.people) for (const k of ['leaves', 'becomesExtra']) if (p[k] === date) p[k] = to;
+  }
+  return s;
+}
+// Changes the HH day or how often it repeats. Everything known about a date moves along with
+// its turn: the first HH stays the first, the second the second, and so on.
+export function reschedule(state, { start = state.start, everyWeeks = state.everyWeeks }) {
+  const s = copy(state);
+  s.start = start;
+  s.everyWeeks = everyWeeks;
+  const to = (date) => (date && date >= state.start ? slotDate(s, Math.floor((dayNumber(date) - dayNumber(state.start)) / stepOf(state))) : date);
+  s.dates = {};
+  for (const [date, d] of Object.entries(state.dates)) s.dates[to(date)] = d;
+  for (const p of s.people) for (const k of ['back', 'leaves', 'becomesExtra']) if (p[k]) p[k] = to(p[k]);
+  return s;
+}
+
+// A decided week that someone on it has been told about.
+const isHeld = (s, i) => !!s.plan[i]?.hosts.some((id) => s.dates?.[slotDate(s, i)]?.told?.includes(id));
+// Decided weeks from `from` on that are free to move. `own` is the week being changed by hand.
+const loose = (s, from, own = -1) => s.plan.filter((w, k) => k >= from && !w.off && !w.special && (k === own || !isHeld(s, k)));
+// Fixes the hosts of undecided dates where someone was confirmed.
+function holdConfirmed(s) {
+  const open = Object.keys(s.dates).filter((d) => s.dates[d].told && !s.dates[d].hosts && !s.dates[d].off && d >= slotDate(s, s.plan.length)).sort();
+  for (const date of open) {
+    const w = forecast(s, date).at(-1);
+    if (w?.date === date && w.hosts.some((id) => s.dates[date].told.includes(id))) mark(s, date, { hosts: w.hosts, held: true });
+  }
+  return s;
 }
 
 // Updates what is known about a date, and forgets the date once nothing is left.
@@ -92,12 +140,12 @@ function ranked(s, i) {
   const date = slotDate(s, i);
   const past = s.history.at(-1);
   const justHosted = i > 0 ? s.plan[i - 1].hosts : past?.date === slotDate(s, -1) ? past.hosts.map((x) => x.id) : [];
-  const nextWeek = s.plan[i + 1]?.byHand ? s.plan[i + 1].hosts : handPicked(s, slotDate(s, i + 1)) ?? [];
+  const nextWeek = s.plan[i + 1]?.byHand || isHeld(s, i + 1) ? s.plan[i + 1].hosts : handPicked(s, slotDate(s, i + 1)) ?? [];
   // A turn already chosen by hand within the coming round counts as theirs for this round.
   const roundEnd = slotDate(s, i + roundLength(s));
   const ahead = [
     ...Object.keys(s.dates ?? {}).filter((d) => d > date && d <= roundEnd && counted(s.dates[d])).flatMap((d) => handPicked(s, d) ?? []),
-    ...s.plan.slice(i + 1).filter((w) => w.special?.counts).flatMap((w) => w.hosts),
+    ...s.plan.filter((w, k) => k > i && (w.special ? w.special.counts : isHeld(s, k))).flatMap((w) => w.hosts),
   ];
   const before = s.plan.slice(0, i).flatMap((w) => (w.off || !counted(w) ? [] : w.hosts));
   return s.people
@@ -165,6 +213,12 @@ function refill(s, from, keep, redo = from) {
   for (let i = from; i < s.plan.length; i++) {
     const w = s.plan[i];
     if (w.off || w.special) continue;
+    if (i !== redo && isHeld(s, i)) {
+      const ok = (id) => person(s, id) && available(person(s, id), slotDate(s, i));
+      if (w.hosts.every(ok)) continue;
+      const stays = w.hosts.find((id) => ok(id) && s.dates[slotDate(s, i)].told.includes(id));
+      if (stays) { s.plan[i] = makeWeek(s, i, person(s, stays)); continue; }
+    }
     const fits = w.byHand && i !== redo && w.hosts.every((id) => person(s, id) && available(person(s, id), slotDate(s, i)) && !s.plan[i - 1]?.hosts.includes(id));
     if (!fits) s.plan[i] = makeWeek(s, i, i === from ? keep : undefined);
   }
@@ -177,7 +231,7 @@ function decide(s) {
   const week = makeWeek(s, i);
   if (!week.off && !week.hosts.length) throw new Error(`Nobody is available on ${slotDate(s, i)}.`);
   s.plan.push(week);
-  mark(s, slotDate(s, i), { hosts: undefined, special: undefined });
+  mark(s, slotDate(s, i), { hosts: undefined, special: undefined, held: undefined });
 }
 export function roll(state) {
   const s = takeBlocked(copy(state));
@@ -203,6 +257,7 @@ export function unlock(state, from) {
     const date = slotDate(s, Math.max(at, PLAN_AHEAD) + k);
     if (w.off) mark(s, date, { off: true });
     if (w.special) mark(s, date, { hosts: w.hosts, special: w.special });
+    else if (isHeld(s, Math.max(at, PLAN_AHEAD) + k)) mark(s, date, { hosts: w.hosts, held: true });
   });
   s.plan.length = Math.min(s.plan.length, Math.max(at, PLAN_AHEAD));
   s.plan.slice(at).forEach((w) => { w.locked = false; });
@@ -232,7 +287,7 @@ function vacate(s, id, type, when = () => true) {
 // Puts already decided hosts back into the open weeks from `from` on, in the same order.
 function reseat(s, from, weeks) {
   for (let i = from; i < s.plan.length; i++) {
-    if (s.plan[i].off || s.plan[i].special) continue;
+    if (s.plan[i].off || s.plan[i].special || isHeld(s, i)) continue;
     const w = weeks.shift();
     s.plan[i] = { ...(w ?? makeWeek(s, i)), locked: s.plan[i].locked };
     for (const id of s.plan[i].hosts) {
@@ -257,7 +312,7 @@ export function postponeOptions(s, i, id) {
     const date = slotDate(s, t);
     if (blocked(s, date) || s.plan[t]?.off || s.plan[t]?.special || s.dates?.[date]?.special || (p.away && date <= p.away)) return [];
     if (!isLocked(s, i) || t >= s.plan.length) return [{ weeks, date, swapWith: null }];
-    const other = s.plan[t].hosts.find((x) => typeAt(person(s, x), slotDate(s, i)) === typeAt(p, slotDate(s, i)) && !s.plan[i].hosts.includes(x) && available(person(s, x), slotDate(s, i)));
+    const other = !isHeld(s, t) && s.plan[t].hosts.find((x) => typeAt(person(s, x), slotDate(s, i)) === typeAt(p, slotDate(s, i)) && !s.plan[i].hosts.includes(x) && available(person(s, x), slotDate(s, i)));
     return other && !s.plan[t].hosts.includes(id) ? [{ weeks, date, swapWith: other }] : [];
   });
 }
@@ -348,7 +403,7 @@ export function cancelPostpone(state, id) { const s = copy(state); person(s, id)
 export function callOff(state, i) {
   const s = cancelSpecial(state, slotDate(state, i));
   const locked = isLocked(s, i);
-  const weeks = s.plan.slice(i).filter((w) => !w.off && !w.special);
+  const weeks = loose(s, i, i);
   s.plan[i] = { hosts: [], off: true, locked: s.plan[i].locked };
   return locked ? reseat(s, i + 1, weeks) : refill(s, i + 1, undefined, -1);
 }
@@ -356,13 +411,13 @@ export function putBack(state, i) {
   const s = copy(state);
   mark(s, slotDate(s, i), { off: false });
   const locked = isLocked(s, i);
-  const weeks = s.plan.slice(i + 1).filter((w) => !w.off && !w.special);
+  const weeks = loose(s, i + 1);
   s.plan[i] = { hosts: [], locked: s.plan[i].locked };
   return locked ? reseat(s, i, weeks) : refill(s, i);
 }
 // For weeks that aren't decided yet: block the date, or choose the hosts by hand.
-export function block(state, date, off) { const s = cancelSpecial(state, date); mark(s, date, { off, hosts: undefined }); return takeBlocked(s); }
-export function choose(state, date, ids) { const s = cancelSpecial(state, date); mark(s, date, { hosts: checkHosts(ids), off: false }); return s; }
+export function block(state, date, off) { const s = cancelSpecial(state, date); mark(s, date, { off, hosts: undefined, held: undefined }); return takeBlocked(s); }
+export function choose(state, date, ids) { const s = cancelSpecial(state, date); mark(s, date, { hosts: checkHosts(ids), off: false, held: undefined, ...(!ids && { told: undefined }) }); return s; }
 export function setNote(state, date, note) { const s = copy(state); mark(s, date, { note: note.trim() }); return s; }
 function checkHosts(ids) {
   if (!ids) return undefined;
@@ -396,14 +451,20 @@ export function addSpecial(state, date, ids, { kind, label, counts }) {
   // These people don't also keep a turn after this date.
   const once = counts || kind === 'extra' || kind === 'farewell';
   const wasOff = i >= 0 && s.plan[i].off;
-  const weeks = i < 0 ? [] : s.plan.slice(wasOff ? i + 1 : i).filter((w) => !w.off && !w.special)
+  // Setting someone who was confirmed for a later date replaces that later date.
+  if (once) for (const [d, info] of Object.entries(s.dates)) {
+    if (d <= date || !info.told?.some((x) => ids.includes(x))) continue;
+    const told = info.told.filter((x) => !ids.includes(x));
+    mark(s, d, { told: told.length ? told : undefined, ...(info.held && { hosts: undefined, held: undefined }) });
+  }
+  const weeks = i < 0 ? [] : loose(s, wasOff ? i + 1 : i, i)
     .map((w) => (once ? { ...w, hosts: w.hosts.filter((x) => !ids.includes(x)) } : w)).filter((w) => w.hosts.length);
   for (const id of ids) {
     const p = person(s, id);
     if (kind === 'farewell') p.leaves = date;
     if (kind === 'extra' && p.type === 'mandatory') p.becomesExtra = date;
   }
-  if (i < 0) { mark(s, date, { hosts: [...ids], special, off: false }); return takeBlocked(s); }
+  if (i < 0) { mark(s, date, { hosts: [...ids], special, off: false, held: undefined }); return takeBlocked(s); }
   mark(s, date, { off: false });
   s.plan[i] = { hosts: [...ids], special, byHand: true, locked: s.plan[i].locked };
   return locked ? reseat(s, i + 1, weeks) : refill(s, i + 1, undefined, -1);
@@ -415,13 +476,13 @@ export function cancelSpecial(state, date) {
   const i = planIndex(s, date);
   if (i < 0) {
     if (!s.dates[date]?.special) return s;
-    mark(s, date, { hosts: undefined, special: undefined });
+    mark(s, date, { hosts: undefined, special: undefined, held: undefined });
     clearEffects(s, date);
     return s;
   }
   if (!s.plan[i].special) return s;
   const locked = isLocked(s, i);
-  const weeks = s.plan.slice(i + 1).filter((w) => !w.off && !w.special);
+  const weeks = loose(s, i + 1);
   s.plan[i] = { hosts: [], locked: s.plan[i].locked };
   clearEffects(s, date);
   return locked ? reseat(s, i, weeks) : refill(s, i);
@@ -430,7 +491,7 @@ export function cancelSpecial(state, date) {
 function leaveSpecials(s, id, when) {
   const drop = (date, w) => { w.hosts = w.hosts.filter((x) => x !== id); clearEffects(s, date, [id]); return w.hosts.length; };
   for (const [date, d] of Object.entries(s.dates)) {
-    if (d.special && d.hosts?.includes(id) && when(date) && !drop(date, d)) mark(s, date, { hosts: undefined, special: undefined });
+    if (d.special && d.hosts?.includes(id) && when(date) && !drop(date, d)) mark(s, date, { hosts: undefined, special: undefined, held: undefined });
   }
   s.plan.forEach((w, i) => {
     const date = slotDate(s, i);
@@ -453,24 +514,24 @@ export function setTold(state, date, id, knows) {
   const s = copy(state);
   const told = (s.dates[date]?.told ?? []).filter((x) => x !== id);
   if (knows) told.push(id);
-  mark(s, date, { told: told.length ? told : undefined });
-  return s;
+  const free = !told.length && s.dates[date]?.held;
+  mark(s, date, { told: told.length ? told : undefined, ...(free && { hosts: undefined, held: undefined }) });
+  return holdConfirmed(s);
 }
 // After a change: who had been told a date that is no longer theirs. Drops those marks,
 // and finds their next date so it can be passed on.
 export function toldMoved(before, after) {
   const s = copy(after);
   const moved = [];
-  const dates = Object.keys(s.dates).filter((d) => d >= s.start && s.dates[d].told).sort();
+  const toldOn = (x, d) => x.dates[d]?.told ?? [];
+  const dates = [...new Set([...Object.keys(before.dates), ...Object.keys(s.dates)])].filter((d) => d >= s.start && (toldOn(before, d).length || toldOn(s, d).length)).sort();
   if (!dates.length) return { state: s, moved };
-  const hostsOn = (x) => new Map(calendar(x, dates.at(-1)).map((w) => [w.date, w.hosts]));
-  const was = hostsOn(before);
-  const now = hostsOn(s);
+  const now = new Map(calendar(s, dates.at(-1)).map((w) => [w.date, w.hosts]));
   for (const date of dates) {
-    const { told } = s.dates[date];
-    const still = told.filter((id) => now.get(date)?.includes(id));
-    for (const id of told) if (!still.includes(id) && person(s, id) && was.get(date)?.includes(id)) moved.push({ id, date });
-    if (still.length !== told.length) mark(s, date, { told: still.length ? still : undefined });
+    const here = (id) => now.get(date)?.includes(id);
+    for (const id of toldOn(before, date)) if (!here(id) && person(s, id)) moved.push({ id, date });
+    const still = toldOn(s, date).filter(here);
+    if (still.length !== toldOn(s, date).length) mark(s, date, { told: still.length ? still : undefined });
   }
   if (moved.length) {
     const ahead = calendar(s, slotDate(s, 2 * roundLength(s))).filter((w) => w.date >= s.start);

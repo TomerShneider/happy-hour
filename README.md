@@ -7,6 +7,6 @@ Rolls who does HH each week and keeps everyone's number of turns equal. Static s
 - The calendar shows past, planned and expected dates. Locking a month means later changes touch as few weeks as possible.
 - A special HH puts someone on a date for an occasion (became extra, farewell, birthday, other). Everyone planned moves back.
 - After each HH date the app asks whether it happened. Until answered, it counts as done.
-- A person is confirmed for a date once someone has talked to them. It lapses if their date changes, and the app says who to tell.
+- A person is confirmed for a date once someone has talked to them. A confirmed HH keeps its people and date through every other change, and moves along if the HH day changes. If you change that HH itself, the app says who to tell.
 - `rota.js` is the logic, `app.js` the screen. Run the tests with `node --test`.
 - Names are stored only on the phone (localStorage). **Never commit real names or a backup file: this repo is public.**
