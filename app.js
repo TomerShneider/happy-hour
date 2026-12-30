@@ -740,7 +740,7 @@ for (const sheet of document.querySelectorAll('dialog')) {
 }
 // iPhone only shows the pressed look of buttons when the page listens for touches.
 document.addEventListener('touchstart', () => {}, { passive: true });
-function show(t) { if (rolling) return; tab = t; if (t === 'calendar') { month = state.start.slice(0, 7); who = 0; } notify(''); render(); scrollTo(0, 0); }
+function show(t) { if (rolling) return; tab = t; if (t === 'calendar') { month = state.start.slice(0, 7); who = 0; } notify(''); render(); document.querySelector('main').scrollTop = 0; }
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.tab);
 
 $('add').onsubmit = (e) => {
@@ -803,6 +803,11 @@ try {
 }
 open();
 if (unreadable) notify('Your saved list couldn’t be read. Restore a backup from More.', false, true);
+// iPhone moves the whole page up to show a field above the keyboard, and doesn't always
+// move it back. Put it back once nothing is being typed.
+const settleFrame = () => { if (!document.activeElement?.matches('input:not([type=radio], [type=checkbox]), select')) scrollTo(0, 0); };
+document.addEventListener('focusout', () => { setTimeout(settleFrame, 50); setTimeout(settleFrame, 400); });
+window.visualViewport?.addEventListener('resize', () => setTimeout(settleFrame, 50));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { open(); measureFrames(); } });
 setTimeout(measureFrames, 1200);
 navigator.storage?.persist?.().catch(() => {});
