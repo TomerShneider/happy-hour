@@ -44,12 +44,18 @@ function save() {
 function apply(change, message) {
   try {
     const old = state;
-    state = change(rota.settle(state, rota.todayISO()));
+    const settled = rota.settle(state, rota.todayISO());
+    const result = rota.toldMoved(settled, change(settled));
+    state = result.state;
     before = old;
     const saved = save();
     render();
     if (!saved) notify('This phone isn’t letting the app save. Changes will be lost when you close it.', false, true);
-    else notify(message?.(), !!message);
+    else {
+      // Someone who already agreed to a date needs to hear about the new one.
+      const tell = result.moved.map((m) => `Tell ${name(m.id)}: ${m.next ? `now ${short(m.next)}` : 'no HH date for now'}.`).join(' ');
+      notify([message?.(), tell].filter(Boolean).join(' '), !!(message || tell), !!tell);
+    }
     return true;
   } catch (err) { render(); notify(err.message); return false; }
 }
@@ -65,6 +71,30 @@ function reel(target, text, line) {
   target.classList.add('reel');
   const h = target.clientHeight;
   return track.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-h * (rows.length - 1)}px)` }], { duration: 1500, easing: 'cubic-bezier(.15,.75,.2,1)', fill: 'forwards' }).finished;
+}
+
+// One button per host: tap once you've talked to them and they know.
+function toldButtons(w, onChange) {
+  const box = el('div', null, { className: 'told' });
+  box.append(...w.hosts.map((id) => {
+    const b = el('button');
+    let knows = w.told.includes(id);
+    const draw = () => {
+      b.className = knows ? 'knows' : '';
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.700 2.700L16 9.500"/></svg>';
+      b.append(el('span', knows ? `${name(id)} confirmed` : `Confirm ${name(id)}`));
+      b.setAttribute('aria-pressed', String(knows));
+    };
+    b.onclick = () => { knows = !knows; draw(); apply((s) => rota.setTold(s, w.date, id, knows)); onChange?.(); };
+    draw();
+    return b;
+  }));
+  return box;
+}
+const agreed = (w) => w.hosts.length > 0 && w.told?.length === w.hosts.length;
+function statusLabel(w) {
+  if (w.date >= state.start && w.told.length) return agreed(w) ? 'Confirmed' : `${w.told.length} of ${w.hosts.length} confirmed`;
+  return w.special && w.status === 'expected' ? (w.special.kind === 'set' ? 'Set' : 'Special') : STATUS[w.status];
 }
 
 function renderSlots() {
@@ -108,6 +138,7 @@ function renderSlots() {
       );
       if (slot.line) box.querySelector('.does').append(el('button', 'Why?', { className: 'why', onclick: () => openWhy(i) }));
     }
+    if (slot && !slot.off && slot.hosts.length) box.append(toldButtons({ date, hosts: slot.hosts, told: state.dates[date]?.told ?? [] }));
     if (links.children.length) box.append(links);
     slots.push(box);
   }
@@ -120,7 +151,8 @@ function renderSlots() {
     const row = el('button', null, { className: 'row', onclick: () => (w.off || w.special ? openDay(w.date) : openMoveUp(w)) });
     const left = el('span');
     left.append(el('b', w.names.join(' & ') || 'No HH'));
-    if (w.special?.label) left.append(el('small', w.special.label));
+    const small = [w.special?.label, w.told.length ? statusLabel(w) : ''].filter(Boolean).join(', ');
+    if (small) left.append(el('small', small));
     row.append(left, el('span', short(w.date)));
     li.append(row);
     return li;
@@ -222,7 +254,8 @@ function render() {
     const initials = el('span', p.name.split(/\s+/).slice(0, 2).map((x) => [...x][0]).join('').toUpperCase(), { className: `avatar ${p.type}` });
     initials.setAttribute('aria-hidden', 'true');
     const left = el('span', null, { className: 'info' });
-    const status = planned.has(p.id) ? `HH ${short(rota.slotDate(state, planned.get(p.id)))}` : p.away ? `Away until ${short(p.away)}` : p.back && p.back > state.start ? `Postponed to ${short(p.back)}` : '';
+    const day = planned.has(p.id) ? rota.slotDate(state, planned.get(p.id)) : '';
+    const status = day ? `HH ${short(day)}${state.dates[day]?.told?.includes(p.id) ? ', confirmed' : ''}` : p.away ? `Away until ${short(p.away)}` : p.back && p.back > state.start ? `Postponed to ${short(p.back)}` : '';
     const change = p.leaves ? `last HH ${short(p.leaves)}` : p.becomesExtra ? `extra after ${short(p.becomesExtra)}` : '';
     left.append(el('b', p.name), el('small', [p.type === 'mandatory' ? 'Mandatory' : 'Extra', change || status].filter(Boolean).join(', ')));
     const n = rota.hosted(state, p.id);
@@ -359,7 +392,7 @@ const monthName = (m) => fmt(`${m}-01`, { month: 'long', year: 'numeric' });
 const monthEnd = (m) => { const [y, n] = m.split('-').map(Number); return rota.toISO(Date.UTC(y, n, 0) / 864e5); };
 const addMonths = (m, k) => { const [y, n] = m.split('-').map(Number); return new Date(Date.UTC(y, n - 1 + k, 1)).toISOString().slice(0, 7); };
 const lastMonth = () => addMonths(rota.todayISO().slice(0, 7), 12);
-const STATUS = { done: 'Done', check: 'To check', confirmed: 'Confirmed', expected: 'Expected', off: '', missed: '' };
+const STATUS = { done: 'Done', check: 'To check', planned: 'Planned', expected: 'Expected', off: '', missed: '' };
 const title = (w) => w.names.join(' & ') || (w.status === 'off' ? 'No HH' : w.status === 'missed' ? 'Not recorded' : 'Nobody available');
 
 const hebrew = (() => { try { return new Intl.DateTimeFormat('en-u-ca-hebrew', { month: 'long', day: 'numeric', timeZone: 'UTC' }); } catch { return null; } })();
@@ -401,8 +434,8 @@ function renderCalendar() {
     for (let d = 1; d <= +monthEnd(month).slice(8); d++) {
       const iso = `${month}-${String(d).padStart(2, '0')}`;
       const w = byDate.get(iso);
-      const cell = el(w ? 'button' : 'span', d, { className: `day ${w ? w.status : ''} ${w?.special ? 'special' : ''} ${iso === today ? 'today' : ''}` });
-      if (w) { cell.setAttribute('aria-label', `${short(iso)}: ${title(w)}`); cell.onclick = () => openDay(iso); }
+      const cell = el(w ? 'button' : 'span', d, { className: `day ${w ? w.status : ''} ${w && w.date >= state.start && agreed(w) ? 'agreed' : ''} ${w?.special ? 'special' : ''} ${iso === today ? 'today' : ''}` });
+      if (w) { cell.setAttribute('aria-label', `${short(iso)}: ${title(w)}${statusLabel(w) ? `, ${statusLabel(w)}` : ''}`); cell.onclick = () => openDay(iso); }
       cells.push(cell);
     }
     $('grid').replaceChildren(...cells);
@@ -411,14 +444,14 @@ function renderCalendar() {
   const next = who ? list.find((w) => w.date >= today) : null;
   $('days').replaceChildren(...list.map((w) => {
     const li = el('li');
-    const row = el('button', null, { className: `row entry ${w.status} ${w.special && w.status === 'expected' ? 'fixed' : ''}`, onclick: () => openDay(w.date) });
+    const row = el('button', null, { className: `row entry ${w.status} ${w.date >= state.start && agreed(w) ? 'agreed' : ''} ${w.special && w.status === 'expected' ? 'fixed' : ''}`, onclick: () => openDay(w.date) });
     const date = el('span', null, { className: 'date' });
     date.append(el('b', fmt(w.date, { day: 'numeric' })), el('small', fmt(w.date, who ? { month: 'short', year: '2-digit' } : { weekday: 'short' })));
     const text = el('span', null, { className: 'text' });
     text.append(el('b', title(w)));
     const extra = [w === next ? 'Next turn' : '', w.date >= today ? holiday(w.date) : '', w.special?.label, w.note].filter(Boolean).join(', ');
     if (extra) text.append(el('small', extra));
-    row.append(date, text, el('span', w.special && w.status === 'expected' ? (w.special.kind === 'set' ? 'Set' : 'Special') : STATUS[w.status], { className: 'status' }));
+    row.append(date, text, el('span', statusLabel(w), { className: 'status' }));
     li.append(row);
     return li;
   }));
@@ -428,9 +461,9 @@ function renderCalendar() {
   $('days-help').hidden = !open.length;
   $('days-help').textContent = 'Expected dates can still change. Tap one to set or cancel it.';
   $('month-actions').hidden = !!who || !list.length;
-  $('confirm').hidden = !list.some((w) => w.status === 'expected' || (w.status === 'confirmed' && !w.locked));
-  $('confirm').textContent = `Confirm ${fmt(`${month}-01`, { month: 'long' })}`;
-  $('unconfirm').hidden = !locked;
+  $('lock').hidden = !list.some((w) => w.status === 'expected' || (w.status === 'planned' && !w.locked));
+  $('lock').textContent = `Lock ${fmt(`${month}-01`, { month: 'long' })}`;
+  $('unlock').hidden = !locked;
 }
 
 // Pickers for who hosts: one person, or two.
@@ -459,6 +492,7 @@ function openDay(date) {
   if (!past || w.names.length) body.push(el('p', `${title(w)}${w.status === 'expected' && !w.special ? ', expected' : ''}`, { className: 'big' }));
 
   if (w.special?.label) body.push(el('p', `${w.special.label}${w.special.counts ? '' : ', extra turn'}`, { className: 'occasion' }));
+  if (!past && w.hosts.length) body.push(el('p', 'Talked to them?', { className: 'label' }), toldButtons(w));
   if (past) {
     const old = state.history.find((h) => h.date === date)?.hosts ?? [];
     const pick = hostPickers(w.hosts, old);
@@ -609,12 +643,12 @@ $('month').addEventListener('touchend', (e) => {
   touch = null;
   if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) step(dx < 0 ? 1 : -1);
 }, { passive: true });
-$('confirm').onclick = () => {
+$('lock').onclick = () => {
   const earlier = state.plan.length === 0 ? state.start : rota.slotDate(state, state.plan.length);
   const also = earlier.slice(0, 7) < month;
-  apply((s) => rota.confirm(s, monthEnd(month)), () => `${monthName(month)} is confirmed${also ? ', and the weeks before it' : ''}.`);
+  apply((s) => rota.lock(s, monthEnd(month)), () => `${monthName(month)} is locked${also ? ', and the weeks before it' : ''}.`);
 };
-$('unconfirm').onclick = () => apply((s) => rota.unconfirm(s, `${month}-01`), () => 'Reopened. These dates, and any after them, can change again.');
+$('unlock').onclick = () => apply((s) => rota.unlock(s, `${month}-01`), () => 'Unlocked. These dates, and any after them, can change again.');
 
 const monthList = () => rota.calendar(state, monthEnd(month)).filter((w) => w.date.startsWith(month));
 $('share-month').onclick = () => openDialog(`Share ${monthName(month)}`,

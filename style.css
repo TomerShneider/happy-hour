@@ -120,7 +120,7 @@ dialog h2 { margin-top: 0; }
 .day { display: grid; place-items: center; width: 42px; height: 42px; min-height: 0; padding: 0; border-radius: 50%; background: none; font-size: 16px; font-weight: 400; font-variant-numeric: tabular-nums; border: 2px solid transparent; }
 .day.today { font-weight: 700; color: var(--mark); }
 button.day { font-weight: 700; }
-.day.done, .day.check, .day.confirmed { background: var(--lead); color: #fff; }
+.day.done, .day.check, .day.planned { background: var(--lead); color: #fff; }
 .day.done { opacity: .65; }
 .day.expected { border-color: var(--soft); }
 .day.off, .day.missed { color: var(--soft); text-decoration: line-through; background: var(--control); }
@@ -130,11 +130,11 @@ button.day { font-weight: 700; }
 .entry .date small { font-size: 13px; white-space: nowrap; }
 .entry .text { flex: 1; min-width: 0; }
 .entry .status { font-size: 14px !important; }
-.entry.confirmed .status { color: var(--ink) !important; font-weight: 600 !important; }
+.entry.planned .status { color: var(--ink) !important; }
 .entry.off .text b, .entry.missed .text b { color: var(--soft); font-weight: 400; }
 #days-help { margin: 10px 4px 0; }
 #month-actions { margin-top: 16px; }
-#unconfirm { display: block; margin: 8px auto 0; font-size: 15px; }
+#unlock { display: block; margin: 8px auto 0; font-size: 15px; }
 #dialog-body .big { font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
 #dialog-body input:not([type=radio]):not([type=date]) { width: 100%; }
 #month + #days-empty { margin-top: 12px; }
@@ -193,7 +193,7 @@ nav { z-index: 2; }
 #dialog-body > button.choice { background: color-mix(in srgb, var(--lead) 14%, var(--card)); border: 1px solid color-mix(in srgb, var(--lead) 45%, var(--line)); }
 #dialog-body > button.center { justify-self: center; }
 #dialog-body > button.remove { margin-top: 24px; color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent); }
-.entry.confirmed .status { background: var(--ok-bg); color: var(--ok) !important; padding: 3px 10px; border-radius: 12px; font-size: 13px !important; }
+.entry.agreed .status { background: var(--ok-bg); color: var(--ok) !important; padding: 3px 10px; border-radius: 12px; font-size: 13px !important; }
 .entry.check .status { color: var(--mark) !important; font-weight: 600 !important; }
 .entry.fixed .status { color: var(--mark) !important; font-weight: 600 !important; }
 .datebox { position: relative; display: block; }
@@ -217,3 +217,14 @@ body:has(#notice:not([hidden])) main { padding-bottom: calc(var(--bottom) + 172p
 #check .yes { background: var(--main); color: var(--on-main); border-color: transparent; }
 /* The blurred strip is costly to redraw, so it turns solid while a pop-up is open. */
 body:has(dialog[open])::before { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.told { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.lead .told { margin-top: 22px; }
+.told + .links { margin-top: 10px; }
+.lead .told + .links { margin-top: 10px; }
+.told button { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 14px; border-radius: 22px; font-size: 15px; background: none; border: 1.5px dashed var(--soft); overflow-wrap: anywhere; }
+.told svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.told button:not(.knows) path { display: none; }
+.told .knows { background: var(--ok-bg); color: var(--ok); border: 1.5px solid transparent; }
+.lead .told button:not(.knows) { border-color: var(--lead-soft); }
+.lead .told .knows { background: #d9f2e4; color: #14523a; }
+.day.agreed { background: var(--ok); color: var(--bg); border-color: transparent; opacity: 1; }

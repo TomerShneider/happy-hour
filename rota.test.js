@@ -145,19 +145,19 @@ test('pairs from before the app are avoided but do not count as turns', () => {
 
 const uniq = (s) => s.plan.every((w) => new Set(w.hosts).size === w.hosts.length);
 const diff = (a, b) => show(a).split(' ').filter((x, i) => x !== show(b).split(' ')[i]).length;
-test('confirming a month matches the forecast and locks it', () => {
+test('locking a month matches the forecast and locks it', () => {
   const s = make('m1 e1 m2 e2 m3 e3 m4 e4');
   const f = r.forecast(s, '2027-01-31').map((w) => w.hosts);
-  const c = r.confirm(s, '2027-01-31');
+  const c = r.lock(s, '2027-01-31');
   assert.deepEqual(c.plan.map((w) => w.hosts), f);
   assert.equal(c.plan.length, 5);
   assert.ok(c.plan.every((w) => w.locked));
-  const open = r.unconfirm(c, '2027-01-01');
+  const open = r.unlock(c, '2027-01-01');
   assert.equal(open.plan.length, 2);
   assert.deepEqual(open.plan.map((w) => !!w.locked), [true, false]);
 });
-test('in a confirmed plan, changes touch as few weeks as possible', () => {
-  const c = r.confirm(make('m1 e1 m2 e2 m3 e3 m4 e4 e5 e6 e7 m5 m6'), '2027-01-31');
+test('in a locked plan, changes touch as few weeks as possible', () => {
+  const c = r.lock(make('m1 e1 m2 e2 m3 e3 m4 e4 e5 e6 e7 m5 m6'), '2027-01-31');
   const [a] = c.plan[0].hosts;
   const away = r.setAway(c, a, '2026-12-31');
   assert.equal(diff(c, away), 1);
@@ -172,8 +172,8 @@ test('in a confirmed plan, changes touch as few weeks as possible', () => {
     for (const q of r.replacements(c, i, id0)) { const p = r.replace(c, i, id0, q.id); assert.ok(uniq(p) && diff(c, p) <= 2); }
   }
 });
-test('cancelling a confirmed week moves the rest back, and undoing it restores them', () => {
-  const c = r.confirm(make('e1 e2 e3 e4 e5 e6'), '2027-01-31');
+test('cancelling a locked week moves the rest back, and undoing it restores them', () => {
+  const c = r.lock(make('e1 e2 e3 e4 e5 e6'), '2027-01-31');
   const off = r.callOff(c, 1);
   assert.equal(show(off), 'e1 off e2 e3 e4');
   assert.equal(show(r.putBack(off, 1)), show(c));
@@ -181,7 +181,7 @@ test('cancelling a confirmed week moves the rest back, and undoing it restores t
 test('blocked dates are skipped and nobody loses their turn', () => {
   let s = r.block(make('e1 e2 e3'), '2027-01-14', true);
   assert.deepEqual(r.forecast(s, '2027-01-21').map((w) => w.status), ['expected', 'expected', 'off', 'expected']);
-  s = r.confirm(s, '2027-01-21');
+  s = r.lock(s, '2027-01-21');
   assert.equal(show(s), 'e1 e2 off e3');
   assert.equal(show(r.roll(r.block(make('e1 e2'), '2026-12-31', true))), 'off e1');
   const past = r.settle(s, '2027-01-22');
@@ -209,7 +209,7 @@ test('turns stay even with everything mixed in for four years', () => {
   let seed = 11; const rnd = (n) => { seed = (seed * 16807) % 2147483647; return seed % n; };
   let s = make('m1 e1 m2 e2 m3 e3 m4 e4 m5 m6 e5');
   for (let w = 0; w < 200; w++) {
-    if (w % 4 === 0) s = r.confirm(s, r.slotDate(s, 3));
+    if (w % 4 === 0) s = r.lock(s, r.slotDate(s, 3));
     if (rnd(8) === 0) s = r.callOff(s, rnd(s.plan.length));
     if (rnd(8) === 0) { const i = rnd(s.plan.length); const h = s.plan[i].hosts[0]; const o = h && r.postponeOptions(s, i, h); if (o?.length) s = r.postpone(s, i, h, o[rnd(o.length)].weeks); }
     if (rnd(10) === 0) s = r.block(s, r.slotDate(s, s.plan.length + 2), true);
@@ -231,7 +231,7 @@ const names2 = (s, until) => r.calendar(s, until).filter((w) => w.date >= s.star
 test('a special HH goes in front, everyone planned moves back, and it counts as the turn', () => {
   for (const lock of [false, true]) {
     let s = make('e1 e2 e3 e4 e5');
-    s = lock ? r.confirm(s, '2027-01-14') : roll2(s);
+    s = lock ? r.lock(s, '2027-01-14') : roll2(s);
     const sp = r.addSpecial(s, '2026-12-31', [id(s, 'e4')], SP('birthday'));
     assert.equal(names2(sp, '2027-02-04'), 'e4 e1 e2 e3 e5 e4', `lock ${lock}`);
     assert.equal(names2(r.cancelSpecial(sp, '2026-12-31'), '2027-01-28'), names2(s, '2027-01-28'));
@@ -245,7 +245,7 @@ test('a special HH goes in front, everyone planned moves back, and it counts as 
 test('became extra: hosts alone from the event on', () => {
   for (const lock of [false, true]) {
     let s = make('m1 m2 m3 m4 m5 e1');
-    s = lock ? r.confirm(s, '2027-01-14') : roll2(s);
+    s = lock ? r.lock(s, '2027-01-14') : roll2(s);
     s = r.addSpecial(s, '2027-01-07', [id(s, 'm3')], SP('extra'));
     for (const w of r.calendar(s, '2027-06-30').slice(2)) if (w.hosts.includes(id(s, 'm3'))) assert.equal(w.hosts.length, 1);
     assert.equal(r.person(s, id(s, 'm3')).type, 'mandatory');
@@ -256,7 +256,7 @@ test('became extra: hosts alone from the event on', () => {
 test('farewell: last HH, then off the list, with the past kept', () => {
   for (const [lock, date] of [[false, '2027-01-07'], [true, '2027-01-07'], [false, '2027-02-04']]) {
     let s = make('m1 m2 m3 m4 e1 e2');
-    s = lock ? r.confirm(s, '2027-01-28') : roll2(s);
+    s = lock ? r.lock(s, '2027-01-28') : roll2(s);
     const m4 = id(s, 'm4');
     s = r.addSpecial(s, date, [m4], SP('farewell'));
     assert.ok(r.calendar(s, '2027-06-30').every((w) => w.date <= date || !w.hosts.includes(m4)));
@@ -269,9 +269,9 @@ test('special HHs months ahead, on cancelled dates, and when the person drops ou
   let s = roll2(make('m1 m2 m3 m4 e1 e2 e3'));
   s = r.addSpecial(s, '2027-01-21', [id(s, 'e3'), id(s, 'm4')], SP('birthday'));
   assert.equal(r.calendar(s, '2027-01-21').at(-1).special.label, 'birthday');
-  const c = r.confirm(s, '2027-01-31');
+  const c = r.lock(s, '2027-01-31');
   assert.ok(c.plan[3].special);
-  assert.ok(r.unconfirm(c, '2027-01-01').dates['2027-01-21'].special);
+  assert.ok(r.unlock(c, '2027-01-01').dates['2027-01-21'].special);
   assert.deepEqual(r.setAway(c, id(s, 'e3'), '2027-01-25').plan[3].hosts, [id(s, 'm4')]);
   let gone = r.removePerson(r.removePerson(c, id(s, 'e3')), id(s, 'm4'));
   assert.ok(!gone.plan[3].special && gone.plan[3].hosts.length && uniq(gone));
@@ -283,7 +283,7 @@ test('turns stay even over years with random special HHs', () => {
   let seed = 5; const rnd = (n) => { seed = (seed * 16807) % 2147483647; return seed % n; };
   let s = make('m1 e1 m2 e2 m3 e3 m4 e4 m5 m6 e5');
   for (let w = 0; w < 200; w++) {
-    if (w % 5 === 0) s = r.confirm(s, r.slotDate(s, 3));
+    if (w % 5 === 0) s = r.lock(s, r.slotDate(s, 3));
     if (rnd(6) === 0) s = r.addSpecial(s, r.slotDate(s, rnd(8)), [s.people[rnd(s.people.length)].id], SP('birthday'));
     if (rnd(12) === 0) s = r.callOff(roll2(s), rnd(2));
     if (rnd(20) === 0) s = r.cancelSpecial(s, r.slotDate(s, rnd(3)));
@@ -296,7 +296,7 @@ test('turns stay even over years with random special HHs', () => {
   assert.ok(spread(s) <= 1, String(counts(s)));
 });
 test('setting someone without an occasion pushes the rest back a week and counts', () => {
-  for (const start of [make('m1 m2 e1 e2 e3'), roll2(make('m1 m2 e1 e2 e3')), r.confirm(make('m1 m2 e1 e2 e3'), '2027-01-21')]) {
+  for (const start of [make('m1 m2 e1 e2 e3'), roll2(make('m1 m2 e1 e2 e3')), r.lock(make('m1 m2 e1 e2 e3'), '2027-01-21')]) {
     let s = r.addSpecial(start, '2026-12-31', [id(start, 'e2')], { kind: 'set', label: '', counts: true });
     assert.equal(names2(s, '2027-01-21'), 'e2 m1+m2 e1 e3');
     assert.ok(s.plan[0].special);
@@ -323,4 +323,24 @@ test('asks about each past HH; yes, someone else and no all keep the line right'
   const half = r.setPast(s, '2026-12-31', [id(s, 'm1'), id(s, 'e4')]);
   assert.deepEqual([r.hosted(half, id(s, 'm1')), r.hosted(half, id(s, 'm2'))], [1, 0]);
   assert.deepEqual(r.toCheck(r.load({ ...s, history: s.history.map(({ check, ...h }) => h) })), []);
+});
+test('confirming a person belongs to their date, survives rolling, and lapses when the date changes', () => {
+  let s = roll2(make('m1 m2 e1 e2 e3'));
+  const e1 = id(s, 'e1');
+  s = r.setTold(s, '2027-01-07', e1, true);
+  s = r.setTold(s, '2027-01-14', id(s, 'e2'), true); // not decided yet
+  const on = (x, d) => r.calendar(x, d).find((w) => w.date === d).told;
+  assert.deepEqual(on(s, '2027-01-07'), [e1]);
+  // Time passing and rolling don't touch it.
+  const later = r.roll(r.settle(s, '2027-01-01'));
+  assert.deepEqual(on(later, '2027-01-14'), [id(s, 'e2')]);
+  assert.equal(r.toldMoved(s, later).moved.length, 0);
+  // Pushing everyone back does, and says who to tell and when their new date is.
+  const pushed = r.addSpecial(s, '2026-12-31', [id(s, 'e3')], { kind: 'set', label: '', counts: true });
+  const { state, moved } = r.toldMoved(s, pushed);
+  assert.deepEqual(moved, [{ id: e1, date: '2027-01-07', next: '2027-01-14' }, { id: id(s, 'e2'), date: '2027-01-14', next: '2027-01-21' }]);
+  assert.ok(!state.dates['2027-01-07'] && !state.dates['2027-01-14']);
+  assert.deepEqual(r.load(JSON.parse(JSON.stringify(s))), s);
+  assert.deepEqual(on(r.setTold(s, '2027-01-07', e1, false), '2027-01-07'), []);
+  assert.equal(r.toldMoved(s, r.removePerson(s, e1)).moved.some((m) => m.id === e1), false);
 });

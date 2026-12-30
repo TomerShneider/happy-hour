@@ -4,9 +4,10 @@
 // among equals whoever has waited longest. Nobody hosts two weeks in a row if someone
 // else can. Mandatory people host in pairs that vary, extra people host alone, and hosting counts as one turn per person either way.
 // `plan` holds decided weeks from `start` onward. Once a date passes, it moves to `history`.
-// A week is `locked` once its month is confirmed: later changes then touch as few weeks as possible.
+// A week is `locked` once its month is locked: later changes then touch as few weeks as possible.
 // `dates` holds what is known about single dates: { off, missed, note, hosts }, where `hosts`
-// is a choice made by hand for a week that isn't decided yet.
+// is a choice made by hand for a week that isn't decided yet, and `told` lists who has been
+// talked to and knows they host that date.
 // A special HH is a week with `special: { kind, label, counts }`. Kind 'set' is someone put there without an occasion. Kinds 'extra' and 'farewell'
 // also set `becomesExtra` or `leaves` on the person, which take effect after that date.
 const DAY = 864e5;
@@ -186,7 +187,7 @@ export function roll(state) {
 }
 
 // Decides and locks every week up to and including `until`.
-export function confirm(state, until) {
+export function lock(state, until) {
   const s = copy(state);
   if (!s.people.length) throw new Error('Add people first.');
   while (slotDate(s, s.plan.length) <= until) decide(s);
@@ -194,7 +195,7 @@ export function confirm(state, until) {
   return s;
 }
 // Opens every week from `from` on again. The next two stay decided, as if rolled.
-export function unconfirm(state, from) {
+export function unlock(state, from) {
   const s = copy(state);
   const at = s.plan.findIndex((w, i) => slotDate(s, i) >= from);
   if (at < 0) return s;
@@ -248,7 +249,7 @@ function reseat(s, from, weeks) {
   return s;
 }
 
-// Where someone could move from week `i`. In a confirmed plan that is a swap with one person.
+// Where someone could move from week `i`. In a locked plan that is a swap with one person.
 export function postponeOptions(s, i, id) {
   const p = person(s, id);
   return [1, 2, 3].flatMap((weeks) => {
@@ -338,9 +339,9 @@ export function calendar(s, until) {
     if (date < s.start && (d.off || d.missed)) past.push({ date, status: d.off ? 'off' : 'missed', hosts: [], names: [] });
   }
   past.sort((a, b) => a.date.localeCompare(b.date));
-  const plan = s.plan.map((w, i) => ({ ...w, date: slotDate(s, i), index: i, status: w.off ? 'off' : 'confirmed' }));
+  const plan = s.plan.map((w, i) => ({ ...w, date: slotDate(s, i), index: i, status: w.off ? 'off' : 'planned' }));
   return [...past, ...[...plan, ...forecast(s, until)].map((w) => ({ ...w, names: w.hosts.map((id) => person(s, id).name) }))]
-    .map((w) => ({ ...w, note: s.dates[w.date]?.note ?? '' }));
+    .map((w) => ({ ...w, note: s.dates[w.date]?.note ?? '', told: w.hosts.filter((id) => s.dates[w.date]?.told?.includes(id)) }));
 }
 export function cancelPostpone(state, id) { const s = copy(state); person(s, id).back = null; return s; }
 
@@ -447,6 +448,36 @@ function leaveSpecials(s, id, when) {
 // Past HHs nobody has confirmed yet, oldest first. Until then they count as done.
 export const toCheck = (s) => s.history.filter((h) => h.check);
 export function confirmPast(state, date) { const s = copy(state); delete s.history.find((h) => h.date === date).check; return s; }
+// Marks that someone knows they host on this date, or takes that back.
+export function setTold(state, date, id, knows) {
+  const s = copy(state);
+  const told = (s.dates[date]?.told ?? []).filter((x) => x !== id);
+  if (knows) told.push(id);
+  mark(s, date, { told: told.length ? told : undefined });
+  return s;
+}
+// After a change: who had been told a date that is no longer theirs. Drops those marks,
+// and finds their next date so it can be passed on.
+export function toldMoved(before, after) {
+  const s = copy(after);
+  const moved = [];
+  const dates = Object.keys(s.dates).filter((d) => d >= s.start && s.dates[d].told).sort();
+  if (!dates.length) return { state: s, moved };
+  const hostsOn = (x) => new Map(calendar(x, dates.at(-1)).map((w) => [w.date, w.hosts]));
+  const was = hostsOn(before);
+  const now = hostsOn(s);
+  for (const date of dates) {
+    const { told } = s.dates[date];
+    const still = told.filter((id) => now.get(date)?.includes(id));
+    for (const id of told) if (!still.includes(id) && person(s, id) && was.get(date)?.includes(id)) moved.push({ id, date });
+    if (still.length !== told.length) mark(s, date, { told: still.length ? still : undefined });
+  }
+  if (moved.length) {
+    const ahead = calendar(s, slotDate(s, 2 * roundLength(s))).filter((w) => w.date >= s.start);
+    for (const m of moved) m.next = ahead.find((w) => w.hosts.includes(m.id))?.date ?? null;
+  }
+  return { state: s, moved };
+}
 // Corrects who did a past HH. An empty list means there wasn't one.
 export function setPast(state, date, ids) {
   const s = copy(state);
@@ -542,6 +573,7 @@ export function load(raw) {
   for (const [date, d] of Object.entries(s.dates)) {
     dayNumber(date);
     if (!d || typeof d !== 'object' || (d.note && typeof d.note !== 'string') || (d.hosts && !Array.isArray(d.hosts))) bad();
+    if (d.told) { if (!Array.isArray(d.told)) bad(); d.told = d.told.filter((id) => ids.has(id)); if (!d.told.length) delete d.told; }
     if (d.hosts && !d.hosts.every((id) => ids.has(id))) { delete d.hosts; delete d.special; }
   }
   return s;
