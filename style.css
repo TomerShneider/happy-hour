@@ -236,3 +236,6 @@ body:has(dialog[open])::before { background: var(--bg); -webkit-backdrop-filter:
 .day.agreed { background: var(--ok); color: var(--bg); border-color: transparent; opacity: 1; }
 textarea { font: inherit; color: inherit; width: 100%; padding: 12px 14px; line-height: 1.5; resize: vertical; }
 #dialog-body .song { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 19px; line-height: 1.6; background: var(--card); border-radius: 16px; padding: 18px; -webkit-user-select: text; user-select: text; }
+.day.empty { border: 2px dashed var(--line); color: var(--soft); font-weight: 400; }
+.entry.empty .text b { color: var(--soft); font-weight: 400; }
+.entry.empty .date { opacity: .7; }

@@ -395,8 +395,9 @@ const monthName = (m) => fmt(`${m}-01`, { month: 'long', year: 'numeric' });
 const monthEnd = (m) => { const [y, n] = m.split('-').map(Number); return rota.toISO(Date.UTC(y, n, 0) / 864e5); };
 const addMonths = (m, k) => { const [y, n] = m.split('-').map(Number); return new Date(Date.UTC(y, n - 1 + k, 1)).toISOString().slice(0, 7); };
 const lastMonth = () => addMonths(rota.todayISO().slice(0, 7), 12);
-const STATUS = { done: 'Done', check: 'To check', planned: 'Planned', expected: 'Expected', off: '', missed: '' };
-const title = (w) => w.names.join(' & ') || (w.status === 'off' ? 'No HH' : w.status === 'missed' ? 'Not recorded' : 'Nobody available');
+const STATUS = { done: 'Done', check: 'To check', planned: 'Planned', expected: 'Expected', off: '', missed: '', empty: '' };
+const EARLIEST = 24; // months back that can be filled in
+const title = (w) => w.names.join(' & ') || (w.status === 'off' ? 'No HH' : w.status === 'missed' ? 'Not recorded' : w.status === 'empty' ? 'Add who did it' : 'Nobody available');
 
 const hebrew = (() => { try { return new Intl.DateTimeFormat('en-u-ca-hebrew', { month: 'long', day: 'numeric', timeZone: 'UTC' }); } catch { return null; } })();
 function holiday(iso) {
@@ -418,7 +419,8 @@ function renderCalendar() {
   $('who').value = who;
   $('who').hidden = !state.people.length;
   const all = rota.calendar(state, monthEnd(who ? lastMonth() : month));
-  const list = who ? all.filter((w) => w.hosts.includes(who)) : all.filter((w) => w.date.startsWith(month));
+  const list = who ? all.filter((w) => w.hosts.includes(who))
+    : [...all.filter((w) => w.date.startsWith(month)), ...(state.people.length ? rota.emptyPast(state, `${month}-01`, monthEnd(month)) : [])].sort((a, b) => a.date.localeCompare(b.date));
   $('month').hidden = !!who;
   $('days').hidden = !list.length;
   $('days-empty').hidden = list.length > 0;
@@ -426,9 +428,7 @@ function renderCalendar() {
 
   if (!who) {
     $('month-name').textContent = monthName(month);
-    const first = all[0]?.date.slice(0, 7) ?? month;
-    const now = today.slice(0, 7);
-    $('prev').disabled = month <= (first < now ? first : now);
+    $('prev').disabled = month <= addMonths(today.slice(0, 7), state.people.length ? -EARLIEST : 0);
     $('next').disabled = month >= lastMonth();
     const byDate = new Map(list.map((w) => [w.date, w]));
     const cells = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => el('span', d, { className: 'dow' }));
@@ -452,7 +452,7 @@ function renderCalendar() {
     date.append(el('b', fmt(w.date, { day: 'numeric' })), el('small', fmt(w.date, who ? { month: 'short', year: '2-digit' } : { weekday: 'short' })));
     const text = el('span', null, { className: 'text' });
     text.append(el('b', title(w)));
-    const extra = [w === next ? 'Next turn' : '', w.date >= today ? holiday(w.date) : '', w.special?.label, w.note, w.song && 'Song ready'].filter(Boolean).join(', ');
+    const extra = [w === next ? 'Next turn' : '', w.date >= today ? holiday(w.date) : '', w.special?.label, w.note, w.song && (w.date < state.start ? 'Song' : 'Song ready')].filter(Boolean).join(', ');
     if (extra) text.append(el('small', extra));
     row.append(date, text, el('span', statusLabel(w), { className: 'status' }));
     li.append(row);
@@ -463,15 +463,15 @@ function renderCalendar() {
   const locked = !who && state.plan.some((w, i) => w.locked && rota.slotDate(state, i).startsWith(month));
   $('days-help').hidden = !open.length;
   $('days-help').textContent = 'Expected dates can still change. Tap one to set or cancel it.';
-  $('month-actions').hidden = !!who || !list.length;
+  $('month-actions').hidden = !!who || !list.some((w) => w.status !== 'empty');
   $('lock').hidden = !list.some((w) => w.status === 'expected' || (w.status === 'planned' && !w.locked));
   $('lock').textContent = `Lock ${fmt(`${month}-01`, { month: 'long' })}`;
   $('unlock').hidden = !locked;
 }
 
 // Pickers for who hosts: one person, or two.
-function hostPickers(ids, extra = []) {
-  const people = [...state.people, ...extra.filter((x) => !rota.person(state, x.id))].sort((a, b) => a.name.localeCompare(b.name));
+function hostPickers(ids) {
+  const people = [...state.people].sort((a, b) => a.name.localeCompare(b.name));
   const make = (label, none, value) => {
     const s = el('select');
     s.setAttribute('aria-label', label);
@@ -483,8 +483,71 @@ function hostPickers(ids, extra = []) {
   const b = make('Together with', 'Alone', ids[1]);
   return { nodes: [a, el('p', 'Together with', { className: 'label' }), b], ids: () => [a.value, b.value].filter(Boolean).map(Number) };
 }
+// Pickers for a past HH. These also take someone who isn't on the list any more.
+function pastPickers(hosts) {
+  const LEFT = 'left';
+  const gone = hosts.filter((h) => h.id != null && !rota.person(state, h.id));
+  const people = [...state.people, ...gone].sort((a, b) => a.name.localeCompare(b.name));
+  const make = (label, none, h) => {
+    const s = el('select');
+    s.setAttribute('aria-label', label);
+    s.append(el('option', none, { value: '' }), ...people.map((p) => el('option', p.name, { value: p.id })), el('option', 'Someone not on the list…', { value: LEFT }));
+    s.value = !h ? '' : h.id ?? LEFT;
+    const typed = el('input', null, { value: h && h.id == null ? h.name : '', maxLength: 30, placeholder: 'Their name', autocomplete: 'off', hidden: s.value !== LEFT });
+    typed.setAttribute('aria-label', `${label}: name`);
+    s.onchange = () => { typed.hidden = s.value !== LEFT; };
+    const get = () => {
+      if (s.value !== LEFT) return s.value ? +s.value : null;
+      const text = typed.value.trim();
+      return state.people.find((p) => p.name.toLowerCase() === text.toLowerCase())?.id ?? (text || null);
+    };
+    return { nodes: [s, typed], get };
+  };
+  const a = make('Who', 'Choose someone', hosts[0]);
+  const b = make('Together with', 'Alone', hosts[1]);
+  return { nodes: [...a.nodes, el('p', 'Together with', { className: 'label' }), ...b.nodes], hosts: () => [a.get(), b.get()].filter((x) => x != null) };
+}
+// The part of the date page for a week that has passed.
+function pastEditor(w) {
+  const { date } = w;
+  const entry = state.history.find((h) => h.date === date);
+  const pick = pastPickers(entry?.hosts ?? []);
+  const older = date < rota.trackedFrom(state) || !!entry?.uncounted;
+  const counts = el('input', null, { type: 'checkbox', checked: entry ? !entry.uncounted : !older });
+  const countRow = el('label', 'Counts as a turn', { className: 'field' });
+  countRow.append(counts);
+  const day = el('input', null, { type: 'date', value: date, max: rota.toISO(rota.dayNumber(state.start) - 1) });
+  const dayRow = el('label', 'Date', { className: 'field' });
+  dayRow.append(day);
+  const error = el('p', null, { className: 'bad', hidden: true });
+  error.setAttribute('role', 'alert');
+  const nodes = [el('p', 'Who did it?', { className: 'label' }), ...pick.nodes];
+  if (!entry) nodes.push(dayRow);
+  if (!entry?.special) nodes.push(countRow);
+  if (older) nodes.push(el('p', 'Weeks from before you used the app don’t count unless you turn this on, so the order stays as it is.', { className: 'help' }));
+  nodes.push(error, el('button', 'Save', { className: 'main', onclick: () => {
+    const hosts = pick.hosts();
+    const to = entry ? date : day.value;
+    const problem = !hosts.length ? 'Choose who did it.' : String(hosts[0]).toLowerCase() === String(hosts[1]).toLowerCase() ? 'Choose two different people.'
+      : !to || to >= state.start || to > rota.todayISO() ? 'Pick a date that has passed.'
+        : to !== date && state.history.some((h) => h.date === to) ? `${short(to)} already has an HH.` : '';
+    error.textContent = problem;
+    error.hidden = !problem;
+    if (problem) return;
+    closeSheet();
+    month = to.slice(0, 7);
+    apply((s) => rota.setPast(to === date ? s : rota.clearPast(s, date), to, hosts, entry?.special ? undefined : counts.checked), () => {
+      const who = state.history.find((h) => h.date === to).hosts.map((h) => h.name).join(' & ');
+      return `Saved ${who} for ${short(to)}. ${counts.checked ? 'Turn counts are updated.' : 'It doesn’t count as a turn.'}`;
+    });
+  } }));
+  const act = (text, change, message, props = {}) => el('button', text, { ...props, onclick: () => { closeSheet(); apply(change, () => message); } });
+  if (w.status !== 'off') nodes.push(act('No HH that day', (s) => rota.setPast(s, date, []), `Saved. No HH on ${short(date)}.`));
+  if (entry || w.status === 'off') nodes.push(act('Clear this week', (s) => rota.clearPast(s, date), `${short(date)} is empty again.`, { className: 'remove' }));
+  return nodes;
+}
 function openDay(date) {
-  const w = rota.calendar(state, date).find((x) => x.date === date);
+  const w = rota.calendar(state, date).find((x) => x.date === date) ?? rota.emptyPast(state, date, date)[0];
   if (!w) return;
   const past = date < state.start;
   const close = (fn) => () => { closeSheet(); fn(); };
@@ -498,11 +561,7 @@ function openDay(date) {
   if (!past && w.hosts.length) body.push(el('p', 'Talked to them?', { className: 'label' }), toldButtons(w));
   if (w.names.length || w.song) body.push(w.song ? button('View song', () => openSong(date), { className: 'choice' }) : button('Add song', () => editSong(date)));
   if (past) {
-    const old = state.history.find((h) => h.date === date)?.hosts ?? [];
-    const pick = hostPickers(w.hosts, old);
-    body.push(el('p', 'Who did it?', { className: 'label' }), ...pick.nodes,
-      button('Save', () => apply((s) => { if (!pick.ids().length) throw new Error('Choose who did it, or tap No HH that day.'); return rota.setPast(s, date, pick.ids()); }, () => `Saved ${short(date)}. Turn counts are updated.`), { className: 'main' }));
-    if (w.status !== 'off') body.push(button('No HH that day', () => apply((s) => rota.setPast(s, date, []), () => `Saved. Nobody gets a turn for ${short(date)}.`)));
+    body.push(...pastEditor(w));
   } else if (w.special) {
     const set = w.special.kind === 'set';
     body.push(button(set ? 'Change who does it' : 'Edit special HH', () => (set ? openSet(date) : openSpecial(date))), button(set ? 'Back to normal order' : 'Cancel special HH', () => endSpecial(date)));

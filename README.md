@@ -9,5 +9,6 @@ Rolls who does HH each week and keeps everyone's number of turns equal. Static s
 - After each HH date the app asks whether it happened. Until answered, it counts as done.
 - A person is confirmed for a date once someone has talked to them. A confirmed HH keeps its people and date through every other change, and moves along if the HH day changes. If you change that HH itself, the app says who to tell.
 - Each HH can have an invitation song, added and shared from the calendar.
+- Weeks from before the app can be filled in from the calendar. They don't count as turns unless switched on.
 - `rota.js` is the logic, `app.js` the screen. Run the tests with `node --test`.
 - Names are stored only on the phone (localStorage). **Never commit real names or a backup file: this repo is public.**

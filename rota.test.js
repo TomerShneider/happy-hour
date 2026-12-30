@@ -428,3 +428,25 @@ test('a song belongs to its HH, keeps its lines, and moves with the HH day', () 
   assert.ok(song(r.load(JSON.parse(JSON.stringify(s))), '2027-01-07'));
   assert.ok(!r.setSong(s, '2027-01-07', '  ').dates['2027-01-07']);
 });
+test('older weeks can be filled in without touching the turns or the order', () => {
+  let s = roll2(make('m1 m2 m3 m4 e1 e2 e3'));
+  const order = names2(s, '2027-03-31');
+  assert.equal(r.trackedFrom(s), '2026-12-31');
+  assert.deepEqual(r.emptyPast(s, '2026-12-01', '2026-12-31').map((w) => w.date), ['2026-12-03', '2026-12-10', '2026-12-17', '2026-12-24']);
+  s = r.setPast(s, '2026-12-24', [id(s, 'e2')], false);
+  s = r.setPast(s, '2026-12-17', [id(s, 'm1'), 'Someone Gone'], false);
+  s = r.setPast(s, '2026-12-08', [id(s, 'e1')], false); // a Tuesday
+  s = r.load(JSON.parse(JSON.stringify(s)));
+  assert.equal(names2(s, '2027-03-31'), order, 'order unchanged');
+  assert.deepEqual(counts(s), counts(make('m1 m2 m3 m4 e1 e2 e3')));
+  assert.deepEqual(r.calendar(s, s.start).filter((w) => w.date < s.start).map((w) => w.names.join('+')), ['e1', 'm1+Someone Gone', 'e2']);
+  assert.deepEqual(r.emptyPast(s, '2026-12-01', '2026-12-31').map((w) => w.date), ['2026-12-03'], 'a filled week is not offered again');
+  assert.equal(r.trackedFrom(s), '2026-12-31');
+  // Switched on, it is a real turn; off again restores everything.
+  const on1 = r.setPast(s, '2026-12-24', [id(s, 'e2')], true);
+  assert.equal(r.hosted(on1, id(s, 'e2')), 1);
+  assert.equal(names2(r.setPast(on1, '2026-12-24', [id(s, 'e2')], false), '2027-03-31'), order);
+  assert.equal(r.clearPast(s, '2026-12-24').history.length, 2);
+  assert.equal(names2(r.removePerson(s, id(s, 'e1')), '2027-01-31').includes('e1'), false);
+  assert.ok(r.settle(s, '2027-02-01').history.length === 5);
+});

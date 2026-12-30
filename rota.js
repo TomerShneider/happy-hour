@@ -32,7 +32,8 @@ export function create(today) {
 }
 const copy = (s) => JSON.parse(JSON.stringify(s));
 export const person = (s, id) => s.people.find((p) => p.id === id);
-const counted = (w) => !w.special || w.special.counts;
+// `uncounted` marks HHs filled in for weeks before the app: shown, but no part of the turns.
+const counted = (w) => !w.uncounted && (!w.special || w.special.counts);
 export const hosted = (s, id) => s.history.filter((h) => counted(h) && h.hosts.some((x) => x.id === id)).length;
 export const typeAt = (p, date) => (p.becomesExtra && date > p.becomesExtra ? 'extra' : p.type);
 const turns = (s, p) => p.base + hosted(s, p.id);
@@ -138,7 +139,7 @@ export const line = (s, i) => ranked(s, i).map((x) => x.p);
 export const available = (p, date) => (!p.back || p.back <= date) && !(p.away && date <= p.away) && !(p.leaves && date > p.leaves);
 function ranked(s, i) {
   const date = slotDate(s, i);
-  const past = s.history.at(-1);
+  const past = s.history.filter((h) => !h.uncounted).at(-1);
   const justHosted = i > 0 ? s.plan[i - 1].hosts : past?.date === slotDate(s, -1) ? past.hosts.map((x) => x.id) : [];
   const nextWeek = s.plan[i + 1]?.byHand || isHeld(s, i + 1) ? s.plan[i + 1].hosts : handPicked(s, slotDate(s, i + 1)) ?? [];
   // A turn already chosen by hand within the coming round counts as theirs for this round.
@@ -161,12 +162,12 @@ function ranked(s, i) {
 // `pastPairs` holds pairs from before the app. They affect pairing only, never turn counts.
 function timesTogether(s, a, b, i) {
   const both = (ids) => ids.includes(a) && ids.includes(b);
-  return (s.pastPairs ?? []).filter(both).length + s.history.filter((h) => both(h.hosts.map((x) => x.id))).length + s.plan.slice(0, i).filter((w) => both(w.hosts)).length;
+  return (s.pastPairs ?? []).filter(both).length + s.history.filter((h) => !h.uncounted && both(h.hosts.map((x) => x.id))).length + s.plan.slice(0, i).filter((w) => both(w.hosts)).length;
 }
 // Weeks between week `i` and the last time this person hosted.
 function weeksSince(s, id, i) {
   for (let k = i - 1; k >= 0; k--) if (s.plan[k].hosts.includes(id)) return i - k;
-  const past = s.history.filter((h) => h.hosts.some((x) => x.id === id)).at(-1);
+  const past = s.history.filter((h) => !h.uncounted && h.hosts.some((x) => x.id === id)).at(-1);
   return past ? (dayNumber(slotDate(s, i)) - dayNumber(past.date)) / (7 * s.everyWeeks) : Infinity;
 }
 // The partner has as few turns as anyone who could be one. Among the next few of
@@ -389,7 +390,7 @@ export function forecast(state, until) {
 }
 // Every known date in order: past, decided and expected.
 export function calendar(s, until) {
-  const past = s.history.map((h) => ({ date: h.date, status: h.check ? 'check' : 'done', special: h.special, hosts: h.hosts.map((x) => x.id), names: h.hosts.map((x) => x.name) }));
+  const past = s.history.map((h) => ({ date: h.date, status: h.check ? 'check' : 'done', special: h.special, uncounted: !!h.uncounted, hosts: h.hosts.map((x) => x.id), names: h.hosts.map((x) => x.name) }));
   for (const [date, d] of Object.entries(s.dates)) {
     if (date < s.start && (d.off || d.missed)) past.push({ date, status: d.off ? 'off' : 'missed', hosts: [], names: [] });
   }
@@ -542,28 +543,54 @@ export function toldMoved(before, after) {
   return { state: s, moved };
 }
 // Corrects who did a past HH. An empty list means there wasn't one.
-export function setPast(state, date, ids) {
+// `hosts` holds ids, or plain names for people who left before the app.
+export function setPast(state, date, hosts, counts) {
   const s = copy(state);
   const old = s.history.find((h) => h.date === date);
+  const uncounted = counts == null ? !!old?.uncounted : !counts;
+  const wasCounted = old && !old.uncounted;
   s.history = s.history.filter((h) => h.date !== date);
-  mark(s, date, { off: !ids.length, missed: false });
+  mark(s, date, { off: !hosts.length, missed: false });
+  const kept = (id) => !uncounted && hosts.includes(id);
   // Whoever didn't do it after all gets their old place in line back.
-  for (const h of old?.hosts ?? []) {
+  if (wasCounted) for (const h of old.hosts) {
     const p = person(s, h.id);
-    const later = s.history.some((x) => x.date > date && x.hosts.some((y) => y.id === h.id));
-    if (p && h.order != null && !later && !ids.includes(h.id)) p.order = h.order;
+    const later = s.history.some((x) => x.date > date && !x.uncounted && x.hosts.some((y) => y.id === h.id));
+    if (p && h.order != null && !later && !kept(h.id)) p.order = h.order;
   }
-  if (!ids.length) return s;
-  checkHosts(ids);
+  if (!hosts.length) return s;
+  checkHosts(hosts);
   const special = old?.special;
-  s.history.push({ date, hosts: ids.map((id) => {
+  s.history.push({ date, hosts: hosts.map((id) => {
+    if (typeof id === 'string') return { id: null, name: id };
     const before = old?.hosts.find((x) => x.id === id);
     const p = person(s, id);
-    return { id, name: p?.name ?? before.name, order: before ? before.order : p.order };
-  }), ...(special && { special }) });
-  s.history.sort((a, b) => a.date.localeCompare(b.date));
-  if (s.history.at(-1).date === date) for (const id of ids.filter((x) => !old?.hosts.some((h) => h.id === x))) { const p = person(s, id); if (p) p.order = topOrder(s) + 1; }
+    return { id, name: p?.name ?? before.name, order: wasCounted && before ? before.order : p?.order };
+  }), ...(special && { special }), ...(uncounted && { uncounted }) });
+  s.history.sort((x, y) => x.date.localeCompare(y.date));
+  if (!uncounted && s.history.filter((h) => !h.uncounted).at(-1).date === date) {
+    for (const id of hosts.filter((x) => !(wasCounted && old.hosts.some((h) => h.id === x)))) { const p = person(s, id); if (p) p.order = topOrder(s) + 1; }
+  }
   return s;
+}
+// Empties a past date again. Its note and song stay.
+export function clearPast(state, date) {
+  const s = setPast(state, date, []);
+  mark(s, date, { off: false });
+  return s;
+}
+// The first date the app itself kept track of. Earlier weeks don't count as turns unless asked.
+export const trackedFrom = (s) => [s.start, ...s.history.filter((h) => !h.uncounted).map((h) => h.date), ...Object.keys(s.dates).filter((d) => s.dates[d].missed)].sort()[0];
+// HH days between two dates, before `start`, in weeks that have nothing recorded.
+export function emptyPast(s, from, to) {
+  const week = (d) => Math.floor((dayNumber(d) + 4) / 7);
+  const filled = new Set([...s.history.map((h) => h.date), ...Object.keys(s.dates).filter((d) => d < s.start && (s.dates[d].off || s.dates[d].missed)), s.start].map(week));
+  const out = [];
+  for (let n = 1; slotDate(s, -n) >= from; n++) {
+    const date = slotDate(s, -n);
+    if (date <= to && !filled.has(week(date))) out.unshift({ date, status: 'empty', hosts: [], names: [], told: [], note: s.dates[date]?.note ?? '', song: s.dates[date]?.song ?? '' });
+  }
+  return out;
 }
 
 function checkName(s, name, id) {
