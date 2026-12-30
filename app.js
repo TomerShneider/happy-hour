@@ -452,7 +452,7 @@ function renderCalendar() {
     date.append(el('b', fmt(w.date, { day: 'numeric' })), el('small', fmt(w.date, who ? { month: 'short', year: '2-digit' } : { weekday: 'short' })));
     const text = el('span', null, { className: 'text' });
     text.append(el('b', title(w)));
-    const extra = [w === next ? 'Next turn' : '', w.date >= today ? holiday(w.date) : '', w.special?.label, w.note].filter(Boolean).join(', ');
+    const extra = [w === next ? 'Next turn' : '', w.date >= today ? holiday(w.date) : '', w.special?.label, w.note, w.song && 'Song ready'].filter(Boolean).join(', ');
     if (extra) text.append(el('small', extra));
     row.append(date, text, el('span', statusLabel(w), { className: 'status' }));
     li.append(row);
@@ -496,6 +496,7 @@ function openDay(date) {
 
   if (w.special?.label) body.push(el('p', `${w.special.label}${w.special.counts ? '' : ', extra turn'}`, { className: 'occasion' }));
   if (!past && w.hosts.length) body.push(el('p', 'Talked to them?', { className: 'label' }), toldButtons(w));
+  if (w.names.length || w.song) body.push(w.song ? button('View song', () => openSong(date), { className: 'choice' }) : button('Add song', () => editSong(date)));
   if (past) {
     const old = state.history.find((h) => h.date === date)?.hosts ?? [];
     const pick = hostPickers(w.hosts, old);
@@ -633,6 +634,42 @@ function openSet(date, first) {
 const endSpecial = (date) => apply((s) => rota.cancelSpecial(s, date), () => `${short(date)} is back to the normal order.`);
 $('special').onclick = () => openSpecial();
 
+// --- Invitation song ---
+// Unsaved words are kept, in case the pop-up is closed or the phone leaves the app midway.
+const SONG_DRAFT = 'happy-hour-song-draft';
+const songDraft = {
+  get(date) { try { const d = JSON.parse(localStorage.getItem(SONG_DRAFT)); return d?.date === date ? d.text : null; } catch { return null; } },
+  set(date, text) { try { localStorage.setItem(SONG_DRAFT, JSON.stringify({ date, text })); } catch { /* only lost if closed before saving */ } },
+  clear() { try { localStorage.removeItem(SONG_DRAFT); } catch { /* nothing stored */ } },
+};
+const songTitle = (date) => `Song for ${short(date)}`;
+function openSong(date) {
+  const { song } = state.dates[date];
+  openDialog(songTitle(date),
+    el('p', song, { className: 'song', dir: 'auto' }),
+    el('button', 'Share song', { className: 'main', onclick: () => {
+      closeSheet();
+      shareOr({ text: song }, async () => { await navigator.clipboard.writeText(song); notify('Song copied. Paste it in your group chat.'); });
+    } }),
+    el('button', 'Edit', { onclick: () => editSong(date) }),
+    el('button', 'Delete song', { className: 'remove', onclick: () => { closeSheet(); songDraft.clear(); apply((s) => rota.setSong(s, date, ''), () => `Song for ${short(date)} deleted.`); } }));
+}
+function editSong(date) {
+  const saved = state.dates[date]?.song ?? '';
+  const draft = songDraft.get(date);
+  const text = el('textarea', null, { value: draft ?? saved, rows: 8, maxLength: 3000, placeholder: 'Write or paste the song here', dir: 'auto', autocomplete: 'off' });
+  text.setAttribute('aria-label', 'Song');
+  const error = el('p', null, { className: 'bad', hidden: true });
+  error.setAttribute('role', 'alert');
+  text.oninput = () => { error.hidden = true; songDraft.set(date, text.value); };
+  const body = [text, error, el('button', 'Save song', { className: 'main', onclick: () => {
+    if (!text.value.trim()) { error.textContent = saved ? 'The song is empty. To remove it, go back and tap Delete song.' : 'Write or paste the song first.'; error.hidden = false; return; }
+    if (apply((s) => rota.setSong(s, date, text.value))) { songDraft.clear(); openSong(date); }
+  } })];
+  if (draft != null && draft !== saved) body.unshift(el('p', 'Your unsaved words are still here.', { className: 'help' }));
+  openDialog(songTitle(date), ...body);
+}
+
 $('who').onchange = () => { who = +$('who').value; renderCalendar(); };
 const step = (k) => { if (!$(k < 0 ? 'prev' : 'next').disabled) { month = addMonths(month, k); renderCalendar(); } };
 $('prev').onclick = () => step(-1);
@@ -718,7 +755,7 @@ for (const sheet of document.querySelectorAll('dialog')) {
   };
   panel.addEventListener('touchstart', (e) => {
     const handle = e.target.closest('.grab, .sheet-head') || panel.scrollHeight <= panel.clientHeight;
-    from = handle && !e.target.closest('input, select') ? { y: e.touches[0].clientY, moved: false } : null;
+    from = handle && !e.target.closest('input, select, textarea') ? { y: e.touches[0].clientY, moved: false } : null;
   }, { passive: true });
   panel.addEventListener('touchmove', (e) => {
     if (!from) return;
@@ -830,11 +867,11 @@ function measureFrame() {
   document.documentElement.style.setProperty('--app-height', `${height}px`);
 }
 measureFrame();
-document.addEventListener('focusin', (e) => { if (e.target.matches('input:not([type=radio], [type=checkbox])')) frame.typed = true; });
+document.addEventListener('focusin', (e) => { if (e.target.matches('input:not([type=radio], [type=checkbox]), textarea')) frame.typed = true; });
 for (const type of ['resize', 'pageshow', 'load']) window.addEventListener(type, measureFrame);
 // iPhone moves the whole page up to show a field above the keyboard, and doesn't always
 // move it back. Put it back once nothing is being typed.
-const settleFrame = () => { if (!document.activeElement?.matches('input:not([type=radio], [type=checkbox]), select')) scrollTo(0, 0); };
+const settleFrame = () => { if (!document.activeElement?.matches('input:not([type=radio], [type=checkbox]), select, textarea')) scrollTo(0, 0); };
 document.addEventListener('focusout', () => { setTimeout(settleFrame, 50); setTimeout(settleFrame, 400); });
 window.visualViewport?.addEventListener('resize', () => setTimeout(settleFrame, 50));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { open(); measureFrames(); } });

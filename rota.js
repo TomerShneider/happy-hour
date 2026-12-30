@@ -5,7 +5,7 @@
 // else can. Mandatory people host in pairs that vary, extra people host alone, and hosting counts as one turn per person either way.
 // `plan` holds decided weeks from `start` onward. Once a date passes, it moves to `history`.
 // A week is `locked` once its month is locked: later changes then touch as few weeks as possible.
-// `dates` holds what is known about single dates: { off, missed, note, hosts }, where `hosts`
+// `dates` holds what is known about single dates: { off, missed, note, song, hosts }, where `hosts`
 // is a choice made by hand for a week that isn't decided yet, and `told` lists who has been
 // talked to and knows they host that date.
 // A confirmed week is held: it keeps its hosts and date through every change to other weeks.
@@ -396,7 +396,7 @@ export function calendar(s, until) {
   past.sort((a, b) => a.date.localeCompare(b.date));
   const plan = s.plan.map((w, i) => ({ ...w, date: slotDate(s, i), index: i, status: w.off ? 'off' : 'planned' }));
   return [...past, ...[...plan, ...forecast(s, until)].map((w) => ({ ...w, names: w.hosts.map((id) => person(s, id).name) }))]
-    .map((w) => ({ ...w, note: s.dates[w.date]?.note ?? '', told: w.hosts.filter((id) => s.dates[w.date]?.told?.includes(id)) }));
+    .map((w) => ({ ...w, note: s.dates[w.date]?.note ?? '', song: s.dates[w.date]?.song ?? '', told: w.hosts.filter((id) => s.dates[w.date]?.told?.includes(id)) }));
 }
 export function cancelPostpone(state, id) { const s = copy(state); person(s, id).back = null; return s; }
 
@@ -419,6 +419,8 @@ export function putBack(state, i) {
 export function block(state, date, off) { const s = cancelSpecial(state, date); mark(s, date, { off, hosts: undefined, held: undefined }); return takeBlocked(s); }
 export function choose(state, date, ids) { const s = cancelSpecial(state, date); mark(s, date, { hosts: checkHosts(ids), off: false, held: undefined, ...(!ids && { told: undefined }) }); return s; }
 export function setNote(state, date, note) { const s = copy(state); mark(s, date, { note: note.trim() }); return s; }
+// The invitation song for a date, line breaks kept. Empty text removes it.
+export function setSong(state, date, song) { const s = copy(state); mark(s, date, { song: song.replace(/\r\n?/g, '\n').trim() }); return s; }
 function checkHosts(ids) {
   if (!ids) return undefined;
   if (!ids.length) throw new Error('Choose at least one person.');
@@ -633,7 +635,7 @@ export function load(raw) {
   s.dates ??= {};
   for (const [date, d] of Object.entries(s.dates)) {
     dayNumber(date);
-    if (!d || typeof d !== 'object' || (d.note && typeof d.note !== 'string') || (d.hosts && !Array.isArray(d.hosts))) bad();
+    if (!d || typeof d !== 'object' || ['note', 'song'].some((k) => d[k] && typeof d[k] !== 'string') || (d.hosts && !Array.isArray(d.hosts))) bad();
     if (d.told) { if (!Array.isArray(d.told)) bad(); d.told = d.told.filter((id) => ids.has(id)); if (!d.told.length) delete d.told; }
     if (d.hosts && !d.hosts.every((id) => ids.has(id))) { delete d.hosts; delete d.special; }
   }

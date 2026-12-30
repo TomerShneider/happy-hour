@@ -68,7 +68,7 @@ ol, ul { list-style: none; padding: 0; }
 .track { display: block; }
 .track span { display: block; height: 1.15em; white-space: nowrap; }
 #add { display: grid; gap: 10px; }
-input:not([type=radio]), select { background: var(--card); border: 1px solid var(--line); border-radius: 12px; min-height: 50px; padding: 6px 14px; }
+input:not([type=radio]), select, textarea { background: var(--card); border: 1px solid var(--line); border-radius: 12px; min-height: 50px; padding: 6px 14px; }
 .pick { display: grid; grid-template-columns: 1fr 1fr; border: 0; padding: 3px; min-width: 0; background: var(--control); border-radius: 12px; }
 .pick input { position: absolute; opacity: 0; }
 .pick span { display: block; text-align: center; padding: 7px; border-radius: 9px; font-weight: 600; font-size: 16px; color: var(--soft); }
@@ -234,3 +234,5 @@ body:has(dialog[open])::before { background: var(--bg); -webkit-backdrop-filter:
 .lead .told button:not(.knows) { border-color: var(--lead-soft); }
 .lead .told .knows { background: #d9f2e4; color: #14523a; }
 .day.agreed { background: var(--ok); color: var(--bg); border-color: transparent; opacity: 1; }
+textarea { font: inherit; color: inherit; width: 100%; padding: 12px 14px; line-height: 1.5; resize: vertical; }
+#dialog-body .song { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 19px; line-height: 1.6; background: var(--card); border-radius: 16px; padding: 18px; -webkit-user-select: text; user-select: text; }

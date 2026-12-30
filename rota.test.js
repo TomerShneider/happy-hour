@@ -418,3 +418,13 @@ test('years of random changes with confirmations: confirmed dates never move by 
     assert.ok(uniq(s) && spread(s) <= 4, `week ${w}: ${counts(s)}`);
   }
 });
+test('a song belongs to its HH, keeps its lines, and moves with the HH day', () => {
+  let s = roll2(make('e1 e2 e3'));
+  s = r.setSong(s, '2027-01-07', '\n line one\r\nline two\n\nline four \n');
+  assert.equal(s.dates['2027-01-07'].song, 'line one\nline two\n\nline four');
+  const song = (x, d) => r.calendar(x, d).find((w) => w.date === d).song;
+  assert.equal(song(r.reschedule(s, { start: '2026-12-30' }), '2027-01-06').split('\n').length, 4);
+  assert.ok(song(r.settle(s, '2027-01-09'), '2027-01-07'), 'still there afterwards');
+  assert.ok(song(r.load(JSON.parse(JSON.stringify(s))), '2027-01-07'));
+  assert.ok(!r.setSong(s, '2027-01-07', '  ').dates['2027-01-07']);
+});
