@@ -200,32 +200,31 @@ async function doRoll(i) {
   if (!saved) notify('This phone isn’t letting the app save. Changes will be lost when you close it.', false, true);
 }
 
+const waited = (date) => (date ? fmt(date, { day: 'numeric', month: 'short', ...(date.slice(0, 4) !== rota.todayISO().slice(0, 4) && { year: '2-digit' }) }) : 'Not on record');
 function openWhy(i) {
   const slot = state.plan[i];
   const date = rota.slotDate(state, i);
   const line = slot.line.filter((x) => rota.person(state, x.id));
   const first = line[0] && rota.person(state, line[0].id);
-  const body = [el('p', 'Fewest turns goes first. If that’s a tie, whoever is further ahead in line. Nobody goes two weeks in a row if someone else can. Nothing is random.', { className: 'help' })];
+  const body = [el('p', 'Whoever has waited longest goes next, and nobody goes again until everyone has gone once. How many HHs someone has done in total doesn’t matter.', { className: 'help' })];
   if (state.dates[date]?.told) body.push(el('p', 'Confirmed, so this date stays. This is how the line stood when it was planned.'));
   else if (slot.byHand) body.push(el('p', 'You chose who takes this week. This is how the line stood.'));
   else if (first && !slot.hosts.includes(first.id)) {
     body.push(el('p', slot.kept != null && rota.person(state, slot.kept)
       ? `${name(slot.kept)} already had this week and kept it. Their partner was the next mandatory person who fits.`
-      : `${first.name} is first in line but has no partner available on equal turns, so a solo person goes now.`));
-  } else if (slot.hosts.length > 1) body.push(el('p', `${name(slot.hosts[1])} is the partner: a mandatory person near the front of the line who has hosted with ${name(slot.hosts[0])} the least.`));
+      : `${first.name} is first in line, but everyone who could be the partner has already gone in this cycle, so a solo person goes now.`));
+  } else if (slot.hosts.length > 1) body.push(el('p', `${name(slot.hosts[1])} is the partner: the next mandatory person in line.`));
   const list = el('ol', null, { className: 'group' });
   list.append(...line.map((x) => {
     const p = rota.person(state, x.id);
     const li = el('li', null, { className: slot.hosts.includes(x.id) ? 'row picked' : 'row' });
-    const past = state.history.filter((h) => h.hosts.some((y) => y.id === x.id)).at(-1);
-    const earlier = state.plan.slice(0, i).some((w) => w.hosts.includes(x.id));
+    const done = state.people.length && x.n > Math.min(...line.map((y) => y.n));
     const left = el('span');
-    left.append(el('b', p.name), el('small', [p.type === 'mandatory' ? 'Mandatory' : 'Extra', x.due ? 'back from a postponement' : earlier ? 'already up before this' : past ? `last did ${short(past.date)}` : 'hasn’t done one yet'].join(', ')));
-    li.append(left, el('span', x.n === 1 ? '1 turn' : `${x.n} turns`));
+    left.append(el('b', p.name), el('small', [p.type === 'mandatory' ? 'Mandatory' : 'Extra', x.due ? 'back from a postponement' : done ? 'already has a turn this cycle' : ''].filter(Boolean).join(', ')));
+    li.append(left, el('span', x.last === undefined ? '' : waited(x.last)));
     return li;
   }));
   body.push(list);
-  if (line.some((x) => rota.person(state, x.id).base > 0)) body.push(el('p', 'People who joined later started level with the others, so their turns include that head start.', { className: 'help' }));
   openDialog(`Why ${names(slot.hosts)}, ${short(date)}`, ...body);
 }
 
@@ -261,8 +260,8 @@ function render() {
     const status = day ? `HH ${short(day)}${state.dates[day]?.told?.includes(p.id) ? ', confirmed' : ''}` : p.away ? `Away until ${short(p.away)}` : p.back && p.back > state.start ? `Postponed to ${short(p.back)}` : '';
     const change = p.leaves ? `last HH ${short(p.leaves)}` : p.becomesExtra ? `extra after ${short(p.becomesExtra)}` : '';
     left.append(el('b', p.name), el('small', [p.type === 'mandatory' ? 'Mandatory' : 'Extra', change || status].filter(Boolean).join(', ')));
-    const n = rota.hosted(state, p.id);
-    row.append(initials, left, el('span', n === 1 ? '1 time' : `${n} times`));
+    const last = state.history.filter((x) => x.hosts.some((y) => y.id === p.id)).at(-1)?.date;
+    row.append(initials, left, el('span', last ? `Last ${waited(last)}` : 'No HH on record'));
     li.append(row);
     return li;
   }));
@@ -512,10 +511,6 @@ function pastEditor(w) {
   const { date } = w;
   const entry = state.history.find((h) => h.date === date);
   const pick = pastPickers(entry?.hosts ?? []);
-  const older = date < rota.trackedFrom(state) || !!entry?.uncounted;
-  const counts = el('input', null, { type: 'checkbox', checked: entry ? !entry.uncounted : !older });
-  const countRow = el('label', 'Counts as a turn', { className: 'field' });
-  countRow.append(counts);
   const day = el('input', null, { type: 'date', value: date, max: rota.toISO(rota.dayNumber(state.start) - 1) });
   const dayRow = el('label', 'Date', { className: 'field' });
   dayRow.append(day);
@@ -523,8 +518,7 @@ function pastEditor(w) {
   error.setAttribute('role', 'alert');
   const nodes = [el('p', 'Who did it?', { className: 'label' }), ...pick.nodes];
   if (!entry) nodes.push(dayRow);
-  if (!entry?.special) nodes.push(countRow);
-  if (older) nodes.push(el('p', 'Weeks from before you used the app don’t count unless you turn this on, so the order stays as it is.', { className: 'help' }));
+  nodes.push(el('p', 'This updates how long they’ve waited, so the order of who’s next can change.', { className: 'help' }));
   nodes.push(error, el('button', 'Save', { className: 'main', onclick: () => {
     const hosts = pick.hosts();
     const to = entry ? date : day.value;
@@ -536,9 +530,9 @@ function pastEditor(w) {
     if (problem) return;
     closeSheet();
     month = to.slice(0, 7);
-    apply((s) => rota.setPast(to === date ? s : rota.clearPast(s, date), to, hosts, entry?.special ? undefined : counts.checked), () => {
+    apply((s) => rota.setPast(to === date ? s : rota.clearPast(s, date), to, hosts), () => {
       const who = state.history.find((h) => h.date === to).hosts.map((h) => h.name).join(' & ');
-      return `Saved ${who} for ${short(to)}. ${counts.checked ? 'Turn counts are updated.' : 'It doesn’t count as a turn.'}`;
+      return `Saved ${who} for ${short(to)}. The order is updated.`;
     });
   } }));
   const act = (text, change, message, props = {}) => el('button', text, { ...props, onclick: () => { closeSheet(); apply(change, () => message); } });
@@ -853,7 +847,6 @@ $('add').onsubmit = (e) => {
   $('add-status').textContent = $('notice-text').textContent;
   $('add-name').focus();
 };
-$('shuffle').onclick = () => apply(rota.shuffle, () => 'Shuffled. Weeks already rolled stay the same.');
 $('start').onchange = (e) => apply((s) => {
   if (!e.target.value || e.target.value < rota.todayISO()) throw new Error('Pick today or a later date.');
   return rota.reschedule(s, { start: e.target.value });

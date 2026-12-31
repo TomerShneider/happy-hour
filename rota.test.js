@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import * as r from './rota.js';
 
 const T0 = '2026-12-27';
+// A random starting order, for tests that should hold whatever the order is.
+const shuffle = (state, random = Math.random) => {
+  const s = structuredClone(state);
+  const orders = s.people.map((p) => [random(), p.order]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  s.people.forEach((p, i) => { p.order = orders[i]; });
+  return s;
+};
 const make = (spec) => spec.split(' ').reduce((s, x) => r.addPerson(s, x, x[0] === 'm' ? 'mandatory' : 'extra'), r.create(T0));
 const show = (s) => s.plan.map((w) => (w.off ? 'off' : w.hosts.map((id) => r.person(s, id).name).join('+'))).join(' ');
 const id = (s, name) => s.people.find((p) => p.name === name).id;
@@ -20,7 +27,7 @@ test('everyone stays within one turn of everyone else, for any mix', () => {
   for (let m = 0; m <= 9; m++) for (let e = 0; e <= 9; e++) {
     if (m + e < 2) continue;
     let s = make([...Array(m).keys()].map((i) => `m${i}`).concat([...Array(e).keys()].map((i) => `e${i}`)).join(' '));
-    s = r.shuffle(s);
+    s = shuffle(s);
     for (let w = 0; w < 80; w++) {
       s = next(roll2(s));
       const last = s.history.at(-1).hosts;
@@ -93,22 +100,62 @@ test('the same list always gives the same result, and each week records why', ()
   assert.equal(w.line[0].id, w.hosts[0]);
   assert.deepEqual(w.line.map((x) => x.n), [0, 0, 0, 1, 1]);
 });
-test('pairs vary, and nobody hosts two weeks in a row', () => {
-  for (const spec of ['m1 e1 m2 e2 m3 e3 m4 e4 m5 m6', 'm1 m2 m3 m4 m5 m6 m7 m8 e1 e2', 'm1 m2 m3 m4 m5 m6 m7 e1 e2 e3']) {
-    let s = make(spec);
-    const pairs = new Set();
-    let last = [];
-    for (let w = 0; w < 120; w++) {
-      s = next(roll2(s));
-      const h = s.history.at(-1).hosts.map((x) => x.name).sort();
-      if (h.length > 1) pairs.add(h.join('+'));
-      assert.ok(!h.some((x) => last.includes(x)), `${spec} week ${w}`);
-      last = h;
+test('strictly fair: everyone goes once per cycle, always whoever has waited longest', () => {
+  let seed = 3; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let m = 0; m <= 12; m++) for (const e of [0, 1, 4, 9]) {
+    if (m + e < 4) continue;
+    // Everyone has a different, unrelated past: some long ago, some recent, some many times.
+    let s = make([...Array(m).keys()].map((i) => `m${i}`).concat([...Array(e).keys()].map((i) => `e${i}`)).join(' '));
+    s.people.forEach((p) => { delete p.joined; });
+    for (let w = 1; w <= 40; w++) if (rnd() < 0.8) s = r.setPast(s, r.slotDate(s, -w), [s.people[Math.floor(rnd() * s.people.length)].id]);
+    for (let w = 0; w < 60; w++) {
+      s = roll2(s);
+      const hosts = s.plan[0].hosts.map((x) => r.person(s, x));
+      const n = (p) => p.base + r.hosted(s, p.id);
+      const least = Math.min(...s.people.map(n));
+      const why = `m${m} e${e} week ${w}`;
+      const prev = s.history.filter((h) => h.date === r.slotDate(s, -1)).flatMap((h) => h.hosts.map((x) => x.id));
+      const could = s.people.filter((p) => !prev.includes(p.id));
+      // The first host is on the lowest turn of the cycle, and nobody of that type has waited longer.
+      if (could.some((p) => n(p) === least)) assert.equal(n(hosts[0]), least, why);
+      for (const p of could) if (!hosts.includes(p) && p.type === hosts[0].type && n(p) === n(hosts[0])) assert.ok(r.lastHH(s, p) >= r.lastHH(s, hosts.at(-1)) || n(hosts.at(-1)) > n(p), `${why}: ${p.name} waited longer`);
+      s = next(s);
+      assert.ok(spread(s) <= 1, `${why}: ${counts(s)}`);
     }
-    const m = spec.match(/m/g).length;
-    assert.ok(pairs.size >= m, `${spec}: only ${pairs.size} pairs`);
   }
 });
+test('how many HHs someone did before does not matter, only when the last one was', () => {
+  let s = make('m1 m2 m3 m4 e1 e2');
+  s.people.forEach((p) => { delete p.joined; });
+  const put = (date, ...n) => { s = r.setPast(s, date, n.map((x) => id(s, x))); };
+  // m1 did many, long ago. m2 is new and did one, recently.
+  for (const d of ['2026-08-06', '2026-08-13', '2026-08-20']) put(d, 'm1');
+  put('2026-10-22', 'm3', 'm4'); put('2026-11-05', 'e1'); put('2026-11-12', 'e2'); put('2026-12-03', 'm2');
+  assert.equal(names2(s, '2027-01-28').split(' ').slice(0, 5).join(' '), 'm1+m3 m4+m2 e1 e2 m1+m3');
+  // Filling in or correcting a past date moves that person right away.
+  const later = r.setPast(s, '2026-12-10', [id(s, 'm1')]);
+  assert.equal(names2(later, '2027-01-21'), 'm3+m4 e1 e2 m2+m1');
+  // Someone with nothing on record has waited longest; someone who just joined goes last.
+  const joined = r.addPerson(s, 'e3', 'extra');
+  assert.equal(names2(joined, '2027-01-28'), 'm1+m3 m4+m2 e1 e2 e3');
+});
+test('data from the older app starts a fresh cycle in the right order and keeps what was agreed', () => {
+  let s = make('m1 m2 e1 e2 e3 e4');
+  s = r.setPast(s, '2026-12-17', [id(s, 'e1')]);
+  s = r.setPast(s, '2026-12-24', [id(s, 'e2')]);
+  s = TOLD(roll2(s), '2027-01-07', roll2(s).plan[1].hosts.map((x) => r.person(s, x).name)[0]);
+  const agreed = s.plan[1].hosts;
+  delete s.cycleFrom;
+  s.people.forEach((p, i) => { delete p.joined; p.base = i; });
+  s.history.forEach((h) => { h.uncounted = true; });
+  const x = r.settle(r.load(s), '2026-12-27');
+  assert.equal(x.cycleFrom, '2026-12-31');
+  assert.deepEqual(x.plan[1].hosts, agreed);
+  assert.ok(x.people.every((p) => p.base === 0) && x.history.every((h) => !h.uncounted));
+  assert.deepEqual(r.settle(x, '2026-12-27'), x, 'only once');
+  assert.equal(names2(x, '2027-01-28').split(' ').at(-1), 'e2');
+});
+
 test('away people are left out until they are back, then catch up without back-to-back weeks', () => {
   let s = roll2(make('e1 e2 e3 e4'));
   s = r.setAway(s, id(s, 'e1'), '2027-01-31');
@@ -338,7 +385,7 @@ test('a confirmed HH keeps its people and date through every other change', () =
   same(r.addSpecial(s, '2026-12-31', [id(s, spare)], { kind: 'set', label: '', counts: true }), 'set someone');
   same(r.callOff(s, 0), 'no HH');
   same(r.putBack(r.callOff(s, 0), 0), 'put back');
-  same(r.shuffle(s, () => 0.3), 'shuffle');
+  same(shuffle(s, () => 0.3), 'shuffle');
   same(r.addPerson(s, 'new', 'extra'), 'add');
   same(r.removePerson(s, id(s, spare)), 'remove someone else');
   same(r.postpone(s, 0, id(s, 'm1'), 2), 'postpone');
@@ -405,7 +452,7 @@ test('years of random changes with confirmations: confirmed dates never move by 
     const free = [0, 1].filter((i) => !s.dates[r.slotDate(s, i)]?.told && !s.plan[i].special);
     let n = s;
     if (act === 0 && free.length) n = r.callOff(s, free[0]);
-    if (act === 1) n = r.shuffle(s);
+    if (act === 1) n = shuffle(s);
     if (act === 2 && free.length) {
       const busy = Object.values(s.dates).flatMap((x) => x.told ?? []);
       const p = s.people.find((x) => !busy.includes(x.id));
@@ -428,26 +475,17 @@ test('a song belongs to its HH, keeps its lines, and moves with the HH day', () 
   assert.ok(song(r.load(JSON.parse(JSON.stringify(s))), '2027-01-07'));
   assert.ok(!r.setSong(s, '2027-01-07', '  ').dates['2027-01-07']);
 });
-test('older weeks can be filled in without touching the turns or the order', () => {
+test('older weeks can be filled in, also with people who left', () => {
   let s = roll2(make('m1 m2 m3 m4 e1 e2 e3'));
-  const order = names2(s, '2027-03-31');
-  assert.equal(r.trackedFrom(s), '2026-12-31');
   assert.deepEqual(r.emptyPast(s, '2026-12-01', '2026-12-31').map((w) => w.date), ['2026-12-03', '2026-12-10', '2026-12-17', '2026-12-24']);
-  s = r.setPast(s, '2026-12-24', [id(s, 'e2')], false);
-  s = r.setPast(s, '2026-12-17', [id(s, 'm1'), 'Someone Gone'], false);
-  s = r.setPast(s, '2026-12-08', [id(s, 'e1')], false); // a Tuesday
+  s = r.setPast(s, '2026-12-24', [id(s, 'e2')]);
+  s = r.setPast(s, '2026-12-17', [id(s, 'm1'), 'Someone Gone']);
+  s = r.setPast(s, '2026-12-08', [id(s, 'e1')]); // a Tuesday
   s = r.load(JSON.parse(JSON.stringify(s)));
-  assert.equal(names2(s, '2027-03-31'), order, 'order unchanged');
-  assert.deepEqual(counts(s), counts(make('m1 m2 m3 m4 e1 e2 e3')));
+  assert.deepEqual(counts(s), [0, 0, 0, 0, 0, 0, 0], 'the cycle starts later');
   assert.deepEqual(r.calendar(s, s.start).filter((w) => w.date < s.start).map((w) => w.names.join('+')), ['e1', 'm1+Someone Gone', 'e2']);
   assert.deepEqual(r.emptyPast(s, '2026-12-01', '2026-12-31').map((w) => w.date), ['2026-12-03'], 'a filled week is not offered again');
-  assert.equal(r.trackedFrom(s), '2026-12-31');
-  // Switched on, it is a real turn; off again restores everything.
-  const on1 = r.setPast(s, '2026-12-24', [id(s, 'e2')], true);
-  assert.equal(r.hosted(on1, id(s, 'e2')), 1);
-  assert.equal(names2(r.setPast(on1, '2026-12-24', [id(s, 'e2')], false), '2027-03-31'), order);
   assert.equal(r.clearPast(s, '2026-12-24').history.length, 2);
-  assert.equal(names2(r.removePerson(s, id(s, 'e1')), '2027-01-31').includes('e1'), false);
   assert.ok(r.settle(s, '2027-02-01').history.length === 5);
 });
 test('setting people for a later date moves their turn instead of adding a second one', () => {
@@ -484,7 +522,7 @@ test('setting people for a later date moves their turn instead of adding a secon
 test('after any mix of changes, setting someone never leaves them with a second unconfirmed turn', () => {
   let seed = 31; const rnd = (n) => { seed = (seed * 16807) % 2147483647; return seed % n; };
   for (let k = 0; k < 1500; k++) {
-    let s = r.shuffle(make('m1 e1 m2 e2 m3 e3 m4 e4 m5 m6 e5 e6'), () => rnd(1000) / 1000);
+    let s = shuffle(make('m1 e1 m2 e2 m3 e3 m4 e4 m5 m6 e5 e6'), () => rnd(1000) / 1000);
     for (let w = rnd(4); w > 0; w--) s = next(roll2(s));
     for (let c = 0; c < 4; c++) {
       const act = rnd(4);

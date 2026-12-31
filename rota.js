@@ -1,8 +1,10 @@
 // Who does HH. No DOM here, so it runs in Node tests too.
 //
-// Everyone has a turn count. The next host is whoever has the fewest turns, and
-// among equals whoever has waited longest. Nobody hosts two weeks in a row if someone
-// else can. Mandatory people host in pairs that vary, extra people host alone, and hosting counts as one turn per person either way.
+// One rule: whoever has waited longest since their last HH goes next, and nobody goes again
+// until everyone has gone once in this cycle. How many HHs someone has done in total never
+// matters. Mandatory people host with the next mandatory person in line, extra people host
+// alone, and nobody hosts two weeks in a row if someone else can.
+// The cycle runs from `cycleFrom`. HHs before it only tell how long someone has waited.
 // `plan` holds decided weeks from `start` onward. Once a date passes, it moves to `history`.
 // A week is `locked` once its month is locked: later changes then touch as few weeks as possible.
 // `dates` holds what is known about single dates: { off, missed, note, song, hosts }, where `hosts`
@@ -28,13 +30,17 @@ export const slotDate = (s, i) => toISO(dayNumber(s.start) + i * s.everyWeeks * 
 export function create(today) {
   const n = dayNumber(today);
   const weekday = new Date(n * DAY).getUTCDay();
-  return { version: 2, start: toISO(n + ((4 - weekday + 7) % 7)), everyWeeks: 1, nextId: 1, people: [], plan: [], history: [], dates: {} };
+  return { version: 2, start: toISO(n + ((4 - weekday + 7) % 7)), everyWeeks: 1, nextId: 1, cycleFrom: toISO(n + ((4 - weekday + 7) % 7)), people: [], plan: [], history: [], dates: {} };
 }
 const copy = (s) => JSON.parse(JSON.stringify(s));
 export const person = (s, id) => s.people.find((p) => p.id === id);
-// `uncounted` marks HHs filled in for weeks before the app: shown, but no part of the turns.
-const counted = (w) => !w.uncounted && (!w.special || w.special.counts);
-export const hosted = (s, id) => s.history.filter((h) => counted(h) && h.hosts.some((x) => x.id === id)).length;
+// A special HH can be an extra on top. Then it changes nothing about whose turn it is.
+const counted = (w) => !w.special || w.special.counts;
+const didIt = (h, id) => counted(h) && h.hosts.some((x) => x.id === id);
+export const hosted = (s, id) => s.history.filter((h) => h.date >= s.cycleFrom && didIt(h, id)).length;
+// The date of someone's last HH. New people wait from the day they joined. '' if unknown,
+// which means longer ago than anything on record.
+export const lastHH = (s, p) => s.history.filter((h) => didIt(h, p.id)).at(-1)?.date ?? p.joined ?? '';
 export const typeAt = (p, date) => (p.becomesExtra && date > p.becomesExtra ? 'extra' : p.type);
 const turns = (s, p) => p.base + hosted(s, p.id);
 const topOrder = (s) => Math.max(0, ...s.people.map((p) => p.order));
@@ -43,23 +49,27 @@ const topOrder = (s) => Math.max(0, ...s.people.map((p) => p.order));
 export function settle(state, today) {
   const s = copy(state);
   s.dates ??= {};
+  // Data from before the order followed the real dates: start a fresh cycle with the next HH.
+  const fresh = !s.cycleFrom;
+  if (fresh) {
+    s.cycleFrom = s.start;
+    for (const p of s.people) p.base = 0;
+    for (const x of s.history) delete x.uncounted;
+  }
   for (const p of s.people) if (p.away && p.away < today) p.away = null;
   while (dayNumber(s.start) < dayNumber(today)) {
     const chosen = handPicked(s, s.start);
     const slot = s.plan.shift() ?? (blocked(s, s.start) ? { off: true } : chosen && { hosts: chosen, special: s.dates[s.start].special });
     if (slot?.off) mark(s, s.start, { off: true });
     else if (slot?.hosts.length) {
-      s.history.push({ date: s.start, check: true, hosts: slot.hosts.map((id) => ({ id, name: person(s, id).name, order: person(s, id).order })), ...(slot.special && { special: slot.special }) });
-      if (counted(slot)) for (const id of slot.hosts) {
-        const p = person(s, id);
-        p.order = topOrder(s) + 1;
-        p.back = null;
-      }
+      s.history.push({ date: s.start, check: true, hosts: slot.hosts.map((id) => ({ id, name: person(s, id).name })), ...(slot.special && { special: slot.special }) });
+      if (counted(slot)) for (const id of slot.hosts) person(s, id).back = null;
     } else if (s.people.length) mark(s, s.start, { missed: true });
     mark(s, s.start, { hosts: undefined, special: undefined, held: undefined });
     s.start = slotDate(s, 1);
   }
   for (const p of s.people) if (p.becomesExtra && p.becomesExtra < today) { p.type = 'extra'; p.becomesExtra = null; }
+  if (fresh) refill(s, 0, undefined, -1);
   const gone = s.people.filter((p) => p.leaves && p.leaves < today);
   return holdConfirmed(takeBlocked(gone.reduce((out, p) => removePerson(out, p.id), snapDates(s))));
 }
@@ -89,6 +99,7 @@ export function reschedule(state, { start = state.start, everyWeeks = state.ever
   const s = copy(state);
   s.start = start;
   s.everyWeeks = everyWeeks;
+  if (s.cycleFrom >= state.start) s.cycleFrom = start;
   const to = (date) => (date && date >= state.start ? slotDate(s, Math.floor((dayNumber(date) - dayNumber(state.start)) / stepOf(state))) : date);
   s.dates = {};
   for (const [date, d] of Object.entries(state.dates)) s.dates[to(date)] = d;
@@ -139,7 +150,7 @@ export const line = (s, i) => ranked(s, i).map((x) => x.p);
 export const available = (p, date) => (!p.back || p.back <= date) && !(p.away && date <= p.away) && !(p.leaves && date > p.leaves);
 function ranked(s, i) {
   const date = slotDate(s, i);
-  const past = s.history.filter((h) => !h.uncounted).at(-1);
+  const past = s.history.at(-1);
   const justHosted = i > 0 ? s.plan[i - 1].hosts : past?.date === slotDate(s, -1) ? past.hosts.map((x) => x.id) : [];
   const nextWeek = s.plan[i + 1]?.byHand || isHeld(s, i + 1) ? s.plan[i + 1].hosts : handPicked(s, slotDate(s, i + 1)) ?? [];
   // A turn already chosen by hand within the coming round counts as theirs for this round.
@@ -148,38 +159,38 @@ function ranked(s, i) {
     ...Object.keys(s.dates ?? {}).filter((d) => d > date && d <= roundEnd && counted(s.dates[d])).flatMap((d) => handPicked(s, d) ?? []),
     ...s.plan.filter((w, k) => k > i && (w.special ? w.special.counts : isHeld(s, k))).flatMap((w) => w.hosts),
   ];
-  const before = s.plan.slice(0, i).flatMap((w) => (w.off || !counted(w) ? [] : w.hosts));
+  const before = s.plan.slice(0, i).flatMap((w, k) => (w.off || !counted(w) ? [] : w.hosts.map((id) => ({ id, date: slotDate(s, k) }))));
   return s.people
-    .filter((p) => available(p, date) || (before.includes(p.id) && available({ ...p, back: null }, date)))
     .map((p) => {
-      const at = before.lastIndexOf(p.id);
-      return { p, type: typeAt(p, date), rest: ahead.includes(p.id) ? 2 : +(justHosted.includes(p.id) || nextWeek.includes(p.id)), due: !!p.back && at < 0 && !ahead.includes(p.id), n: turns(s, p) + [...before, ...ahead].filter((id) => id === p.id).length, order: ahead.includes(p.id) ? 2e9 : at < 0 ? p.order : 1e9 + at };
+      const planned = before.filter((x) => x.id === p.id);
+      const set = ahead.includes(p.id);
+      return {
+        p,
+        type: typeAt(p, date),
+        planned: planned.length > 0,
+        rest: set ? 2 : +(justHosted.includes(p.id) || nextWeek.includes(p.id)),
+        due: !!p.back && !planned.length && !set,
+        n: turns(s, p) + planned.length + ahead.filter((id) => id === p.id).length, // times in this cycle
+        last: planned.at(-1)?.date ?? lastHH(s, p),
+      };
     })
-    .sort((a, b) => a.rest - b.rest || b.due - a.due || a.n - b.n || a.order - b.order);
+    .filter((x) => available(x.p, date) || (x.planned && available({ ...x.p, back: null }, date)))
+    .sort((a, b) => a.rest - b.rest || b.due - a.due || a.n - b.n || a.last.localeCompare(b.last) || a.p.order - b.p.order);
 }
-
 // How often two people have hosted together, counting planned weeks before `i`.
-// `pastPairs` holds pairs from before the app. They affect pairing only, never turn counts.
+// `pastPairs` holds pairs from before the app.
 function timesTogether(s, a, b, i) {
   const both = (ids) => ids.includes(a) && ids.includes(b);
-  return (s.pastPairs ?? []).filter(both).length + s.history.filter((h) => !h.uncounted && both(h.hosts.map((x) => x.id))).length + s.plan.slice(0, i).filter((w) => both(w.hosts)).length;
+  return (s.pastPairs ?? []).filter(both).length + s.history.filter((h) => both(h.hosts.map((x) => x.id))).length + s.plan.slice(0, i).filter((w) => both(w.hosts)).length;
 }
-// Weeks between week `i` and the last time this person hosted.
-function weeksSince(s, id, i) {
-  for (let k = i - 1; k >= 0; k--) if (s.plan[k].hosts.includes(id)) return i - k;
-  const past = s.history.filter((h) => !h.uncounted && h.hosts.some((x) => x.id === id)).at(-1);
-  return past ? (dayNumber(slotDate(s, i)) - dayNumber(past.date)) / (7 * s.everyWeeks) : Infinity;
-}
-// The partner has as few turns as anyone who could be one. Among the next few of
-// those in line who have had a break of at least about half a round, it is whoever
-// this person has hosted with least.
+// The next mandatory person in line. Only when several have waited exactly as long does it
+// matter who has hosted with whom.
 function partnerFor(s, i, ready, first) {
   const all = ready.filter((x) => x.type === 'mandatory' && x !== first);
-  if (!all.length || all[0].due) return all[0];
-  const level = all.filter((x) => x.n === all[0].n && x.rest === all[0].rest);
-  const near = level.slice(0, Math.max(3, Math.ceil(level.length / 2))).filter((x, k) => k === 0 || weeksSince(s, x.p.id, i) >= roundLength(s) * 0.5);
-  const together = near.map((x) => timesTogether(s, first.p.id, x.p.id, i));
-  return near[together.indexOf(Math.min(...together))];
+  if (!all.length || all[0].due || !all[0].last) return all[0];
+  const tied = all.filter((x) => x.n === all[0].n && x.rest === all[0].rest && x.last === all[0].last);
+  const together = tied.map((x) => timesTogether(s, first.p.id, x.p.id, i));
+  return tied[together.indexOf(Math.min(...together))];
 }
 
 function pick(s, i, keep) {
@@ -189,7 +200,7 @@ function pick(s, i, keep) {
   if (first.type === 'extra') return [first.p.id];
   const partner = partnerFor(s, i, ready, first);
   if (!keep) {
-    // Finish the round with solo people before a partner has to take an additional turn.
+    // Everyone finishes the cycle before a partner has to go a second time.
     const solo = ready.find((x) => x.type === 'extra');
     const others = s.people.some((q) => typeAt(q, slotDate(s, i)) === 'mandatory' && q.id !== first.p.id);
     const partnerAhead = partner && !first.due && partner.n > first.n && solo?.n === first.n;
@@ -207,7 +218,7 @@ function makeWeek(s, i, keep) {
   if (chosen) return { hosts: [...chosen], byHand: true, kept: null, line: snapshot(s, i), ...(s.dates[date].special && { special: s.dates[date].special }) };
   return { hosts: pick(s, i, keep), kept: keep?.id ?? null, line: snapshot(s, i) };
 }
-const snapshot = (s, i) => ranked(s, i).map((x) => ({ id: x.p.id, n: x.n, due: x.due }));
+const snapshot = (s, i) => ranked(s, i).map((x) => ({ id: x.p.id, n: x.n, due: x.due, last: x.last }));
 
 // Redoes planned weeks. A later week set by hand stays if its people can still do it.
 function refill(s, from, keep, redo = from) {
@@ -390,7 +401,7 @@ export function forecast(state, until) {
 }
 // Every known date in order: past, decided and expected.
 export function calendar(s, until) {
-  const past = s.history.map((h) => ({ date: h.date, status: h.check ? 'check' : 'done', special: h.special, uncounted: !!h.uncounted, hosts: h.hosts.map((x) => x.id), names: h.hosts.map((x) => x.name) }));
+  const past = s.history.map((h) => ({ date: h.date, status: h.check ? 'check' : 'done', special: h.special, hosts: h.hosts.map((x) => x.id), names: h.hosts.map((x) => x.name) }));
   for (const [date, d] of Object.entries(s.dates)) {
     if (date < s.start && (d.off || d.missed)) past.push({ date, status: d.off ? 'off' : 'missed', hosts: [], names: [] });
   }
@@ -581,33 +592,17 @@ export function toldMoved(before, after) {
 }
 // Corrects who did a past HH. An empty list means there wasn't one.
 // `hosts` holds ids, or plain names for people who left before the app.
-export function setPast(state, date, hosts, counts) {
+export function setPast(state, date, hosts) {
   const s = copy(state);
   const old = s.history.find((h) => h.date === date);
-  const uncounted = counts == null ? !!old?.uncounted : !counts;
-  const wasCounted = old && !old.uncounted;
   s.history = s.history.filter((h) => h.date !== date);
   mark(s, date, { off: !hosts.length, missed: false });
-  const kept = (id) => !uncounted && hosts.includes(id);
-  // Whoever didn't do it after all gets their old place in line back.
-  if (wasCounted) for (const h of old.hosts) {
-    const p = person(s, h.id);
-    const later = s.history.some((x) => x.date > date && !x.uncounted && x.hosts.some((y) => y.id === h.id));
-    if (p && h.order != null && !later && !kept(h.id)) p.order = h.order;
-  }
   if (!hosts.length) return s;
   checkHosts(hosts);
   const special = old?.special;
-  s.history.push({ date, hosts: hosts.map((id) => {
-    if (typeof id === 'string') return { id: null, name: id };
-    const before = old?.hosts.find((x) => x.id === id);
-    const p = person(s, id);
-    return { id, name: p?.name ?? before.name, order: wasCounted && before ? before.order : p?.order };
-  }), ...(special && { special }), ...(uncounted && { uncounted }) });
+  s.history.push({ date, hosts: hosts.map((id) => (typeof id === 'string' ? { id: null, name: id }
+    : { id, name: person(s, id)?.name ?? old.hosts.find((x) => x.id === id).name })), ...(special && { special }) });
   s.history.sort((x, y) => x.date.localeCompare(y.date));
-  if (!uncounted && s.history.filter((h) => !h.uncounted).at(-1).date === date) {
-    for (const id of hosts.filter((x) => !(wasCounted && old.hosts.some((h) => h.id === x)))) { const p = person(s, id); if (p) p.order = topOrder(s) + 1; }
-  }
   return s;
 }
 // Empties a past date again. Its note and song stay.
@@ -616,8 +611,6 @@ export function clearPast(state, date) {
   mark(s, date, { off: false });
   return s;
 }
-// The first date the app itself kept track of. Earlier weeks don't count as turns unless asked.
-export const trackedFrom = (s) => [s.start, ...s.history.filter((h) => !h.uncounted).map((h) => h.date), ...Object.keys(s.dates).filter((d) => s.dates[d].missed)].sort()[0];
 // HH days between two dates, before `start`, in weeks that have nothing recorded.
 export function emptyPast(s, from, to) {
   const week = (d) => Math.floor((dayNumber(d) + 4) / 7);
@@ -640,7 +633,8 @@ function checkName(s, name, id) {
 export function addPerson(state, name, type) {
   const s = copy(state);
   const base = s.people.length ? Math.min(...s.people.map((p) => turns(s, p))) : 0;
-  s.people.push({ id: s.nextId++, name: checkName(s, name), type, base, order: topOrder(s) + 1, back: null });
+  // They wait from the last HH before they joined, so they go after everyone already waiting.
+  s.people.push({ id: s.nextId++, name: checkName(s, name), type, base, order: topOrder(s) + 1, joined: slotDate(s, -1), back: null });
   return s;
 }
 export function editPerson(state, id, name, type) {
@@ -667,17 +661,6 @@ export function removePerson(state, id) {
   refill(s, at, rest.length ? person(s, rest[0]) : undefined);
   return dropEmpty(s);
 }
-export function shuffle(state, random = Math.random) {
-  const s = copy(state);
-  const orders = s.people.map((p) => p.order);
-  for (let i = orders.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [orders[i], orders[j]] = [orders[j], orders[i]];
-  }
-  s.people.forEach((p, i) => { p.order = orders[i]; });
-  return s;
-}
-
 // Checks a backup or saved data before it is used.
 export function load(raw) {
   const bad = () => { throw new Error('That isn’t a Happy Hour backup.'); };
@@ -689,7 +672,7 @@ export function load(raw) {
   for (const p of raw.people) {
     if (!Number.isInteger(p.id) || p.id >= raw.nextId || typeof p.name !== 'string' || !['mandatory', 'extra'].includes(p.type) || !Number.isFinite(p.base) || !Number.isFinite(p.order)) bad();
     if (p.back) dayNumber(p.back);
-    for (const k of ['away', 'becomesExtra', 'leaves']) if (p[k]) dayNumber(p[k]);
+    for (const k of ['away', 'becomesExtra', 'leaves', 'joined']) if (p[k]) dayNumber(p[k]);
   }
   if (raw.pastPairs && !(Array.isArray(raw.pastPairs) && raw.pastPairs.every(Array.isArray))) bad();
   for (const w of raw.plan) if (!Array.isArray(w.hosts) || !w.hosts.every((id) => ids.has(id))) bad();
