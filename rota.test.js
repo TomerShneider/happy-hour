@@ -450,3 +450,55 @@ test('older weeks can be filled in without touching the turns or the order', () 
   assert.equal(names2(r.removePerson(s, id(s, 'e1')), '2027-01-31').includes('e1'), false);
   assert.ok(r.settle(s, '2027-02-01').history.length === 5);
 });
+test('setting people for a later date moves their turn instead of adding a second one', () => {
+  const far = '2027-01-28';
+  const has = (s, n) => r.calendar(s, '2027-02-11').filter((w) => w.date >= s.start && w.names.includes(n)).map((w) => w.date);
+  const list = 'm1 m2 e1 m3 m4 e2 e3 e4 m5 m6 e5';
+  // Postponed earlier, so they were first in line for the second week.
+  let p = r.postpone(r.roll(make(list)), 0, id(make(list), 'm1'), 2);
+  assert.ok(has(p, 'm1')[0] < far);
+  p = r.choose(p, far, [id(p, 'm1'), id(p, 'm2')]);
+  assert.deepEqual([has(p, 'm1'), has(p, 'm2')], [[far], [far]]);
+  // Already decided, locked or not.
+  for (const lock of [true, false]) {
+    const s = r.lock(make(list), '2027-01-14');
+    if (!lock) s.plan.forEach((w) => { w.locked = false; });
+    const c = r.choose(s, far, [id(s, 'm3'), id(s, 'm4')]);
+    assert.deepEqual([has(c, 'm3'), has(c, 'm4')], [[far], [far]], `lock ${lock}`);
+    assert.ok(c.plan.every((w) => w.hosts.length) && uniq(c));
+    // Only one of the pair moves: the other stays and gets a new partner.
+    const one = r.choose(s, far, [id(s, 'm3')]);
+    const w = one.plan.find((x) => x.hosts.includes(id(s, 'm4')));
+    assert.ok(w && w.hosts.length === 2 && !w.hosts.includes(id(s, 'm3')), `lock ${lock}`);
+  }
+  // Set by hand twice: the last one wins. A confirmed date stays.
+  const s = roll2(make(list));
+  const twice = r.choose(r.choose(s, '2027-01-21', [id(s, 'e4')]), far, [id(s, 'e4')]);
+  assert.deepEqual(has(twice, 'e4'), [far]);
+  const firm = r.choose(TOLD(r.choose(s, '2027-01-21', [id(s, 'e4')]), '2027-01-21', 'e4'), far, [id(s, 'e4')]);
+  assert.deepEqual(has(firm, 'e4'), ['2027-01-21', far]);
+  assert.deepEqual(r.otherTurns(firm, far, [id(s, 'e4')]), ['2027-01-21']);
+  // The same for a special HH.
+  assert.deepEqual(has(r.addSpecial(r.lock(make(list), '2027-01-14'), far, [id(s, 'e1')], SP('birthday')), 'e1'), [far]);
+});
+test('after any mix of changes, setting someone never leaves them with a second unconfirmed turn', () => {
+  let seed = 31; const rnd = (n) => { seed = (seed * 16807) % 2147483647; return seed % n; };
+  for (let k = 0; k < 1500; k++) {
+    let s = r.shuffle(make('m1 e1 m2 e2 m3 e3 m4 e4 m5 m6 e5 e6'), () => rnd(1000) / 1000);
+    for (let w = rnd(4); w > 0; w--) s = next(roll2(s));
+    for (let c = 0; c < 4; c++) {
+      const act = rnd(4);
+      s = act === 3 ? r.lock(s, r.slotDate(s, rnd(5))) : roll2(s);
+      const i = rnd(s.plan.length);
+      if (act === 0 && s.plan[i].hosts.length) { const o = r.postponeOptions(s, i, s.plan[i].hosts[0]); if (o.length) s = r.postpone(s, i, s.plan[i].hosts[0], o[rnd(o.length)].weeks); }
+      if (act === 1) s = r.callOff(s, i);
+    }
+    const n = s.plan.length + 1 + rnd(3);
+    const who = s.people[rnd(s.people.length)].id;
+    const date = r.slotDate(s, n);
+    const x = r.choose(s, date, [who]);
+    const mine = r.calendar(x, r.slotDate(x, n)).filter((w) => w.date >= x.start && w.hosts.includes(who)).map((w) => w.date);
+    assert.deepEqual(mine, [date], `case ${k}`);
+    assert.ok(uniq(x));
+  }
+});

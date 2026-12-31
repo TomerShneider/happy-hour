@@ -153,7 +153,7 @@ function ranked(s, i) {
     .filter((p) => available(p, date) || (before.includes(p.id) && available({ ...p, back: null }, date)))
     .map((p) => {
       const at = before.lastIndexOf(p.id);
-      return { p, type: typeAt(p, date), rest: justHosted.includes(p.id) || nextWeek.includes(p.id), due: !!p.back && at < 0, n: turns(s, p) + [...before, ...ahead].filter((id) => id === p.id).length, order: ahead.includes(p.id) ? 2e9 : at < 0 ? p.order : 1e9 + at };
+      return { p, type: typeAt(p, date), rest: ahead.includes(p.id) ? 2 : +(justHosted.includes(p.id) || nextWeek.includes(p.id)), due: !!p.back && at < 0 && !ahead.includes(p.id), n: turns(s, p) + [...before, ...ahead].filter((id) => id === p.id).length, order: ahead.includes(p.id) ? 2e9 : at < 0 ? p.order : 1e9 + at };
     })
     .sort((a, b) => a.rest - b.rest || b.due - a.due || a.n - b.n || a.order - b.order);
 }
@@ -418,7 +418,43 @@ export function putBack(state, i) {
 }
 // For weeks that aren't decided yet: block the date, or choose the hosts by hand.
 export function block(state, date, off) { const s = cancelSpecial(state, date); mark(s, date, { off, hosts: undefined, held: undefined }); return takeBlocked(s); }
-export function choose(state, date, ids) { const s = cancelSpecial(state, date); mark(s, date, { hosts: checkHosts(ids), off: false, held: undefined, ...(!ids && { told: undefined }) }); return s; }
+export function choose(state, date, ids) {
+  const s = cancelSpecial(state, date);
+  mark(s, date, { hosts: checkHosts(ids), off: false, held: undefined, ...(!ids && { told: undefined }) });
+  if (ids) {
+    for (const id of ids) person(s, id).back = null;
+    dropOtherTurns(s, date, ids);
+  }
+  return s;
+}
+// Setting people for a date moves their turn there: it takes them off any other date in the
+// same round, unless they were confirmed for it or it is a special HH.
+function dropOtherTurns(s, date, ids) {
+  const span = roundLength(s) * stepOf(s);
+  const near = (d) => d !== date && Math.abs(dayNumber(d) - dayNumber(date)) <= span;
+  for (const [d, info] of Object.entries(s.dates)) {
+    if (d >= s.start && near(d) && !info.special && !info.told && info.hosts?.some((id) => ids.includes(id))) mark(s, d, { hosts: undefined });
+  }
+  for (let i = 0; i < s.plan.length; i++) {
+    const w = s.plan[i];
+    const d = slotDate(s, i);
+    const theirs = w.hosts.filter((id) => ids.includes(id));
+    if (d >= date || !near(d) || w.special || !theirs.length || isHeld(s, i)) continue;
+    if (isLocked(s, i)) for (const id of theirs) vacate(s, id, typeAt(person(s, id), d), (x) => x === d);
+    else {
+      const rest = w.hosts.find((id) => !ids.includes(id));
+      refill(s, i, rest && person(s, rest));
+    }
+  }
+  return s;
+}
+// Other dates these people still have in the same round, for a heads-up.
+export function otherTurns(s, date, ids) {
+  const span = roundLength(s) * stepOf(s);
+  return calendar(s, toISO(dayNumber(date) + span))
+    .filter((w) => w.date >= s.start && w.date !== date && dayNumber(date) - dayNumber(w.date) <= span && w.hosts.some((id) => ids.includes(id)) && (w.told.length || w.special))
+    .map((w) => w.date);
+}
 export function setNote(state, date, note) { const s = copy(state); mark(s, date, { note: note.trim() }); return s; }
 // The invitation song for a date, line breaks kept. Empty text removes it.
 export function setSong(state, date, song) { const s = copy(state); mark(s, date, { song: song.replace(/\r\n?/g, '\n').trim() }); return s; }
@@ -467,10 +503,11 @@ export function addSpecial(state, date, ids, { kind, label, counts }) {
     if (kind === 'farewell') p.leaves = date;
     if (kind === 'extra' && p.type === 'mandatory') p.becomesExtra = date;
   }
-  if (i < 0) { mark(s, date, { hosts: [...ids], special, off: false, held: undefined }); return takeBlocked(s); }
+  if (i < 0) { mark(s, date, { hosts: [...ids], special, off: false, held: undefined }); return takeBlocked(once ? dropOtherTurns(s, date, ids) : s); }
   mark(s, date, { off: false });
   s.plan[i] = { hosts: [...ids], special, byHand: true, locked: s.plan[i].locked };
-  return locked ? reseat(s, i + 1, weeks) : refill(s, i + 1, undefined, -1);
+  const out = locked ? reseat(s, i + 1, weeks) : refill(s, i + 1, undefined, -1);
+  return once ? dropOtherTurns(out, date, ids) : out;
 }
 // Takes a special HH off again. The date goes back to the normal order.
 export function cancelSpecial(state, date) {

@@ -578,7 +578,10 @@ function openDay(date) {
     const pick = hostPickers(w.hosts);
     const chosen = !!state.dates[date]?.hosts && !state.dates[date].held;
     body.push(el('p', 'Set who does it', { className: 'label' }), ...pick.nodes,
-      button('Set for this date', () => apply((s) => rota.choose(s, date, pick.ids()), () => `${names(pick.ids())} set for ${short(date)}. The dates before it were adjusted.`), { className: 'main' }));
+      button('Set for this date', () => apply((s) => rota.choose(s, date, pick.ids()), () => {
+        const also = rota.otherTurns(state, date, pick.ids()).map(short);
+        return `${names(pick.ids())} set for ${short(date)}. ${also.length ? `They also still have ${also.join(' and ')}, because it’s confirmed or special.` : 'The other dates were adjusted.'}`;
+      }), { className: 'main' }));
     if (chosen) body.push(button('Go back to the normal order', () => apply((s) => rota.choose(s, date, null), () => 'Back to the normal order.')));
     body.push(button('No HH that day', () => apply((s) => rota.block(s, date, true), () => `No HH on ${short(date)}. Everyone after it moves back.`)));
   }
